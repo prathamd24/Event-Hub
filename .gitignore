@@ -1,37 +1,51 @@
-# Python
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
+*.pyc
 venv/
 env/
-.env
-instance/
-backend/instance/
-*.db
-
-# Node
-node_modules/
-dist/
-dist-ssr/
-*.local
-
-# IDE
-.vscode/
-.idea/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Project specific
-logs/
-*.log
-firebase-admin.json
-backend/uploads/
-frontend/dist/
-frontend/node_modules/
 backend/venv/
 .env
 instance/
 backend/instance/
 *.db
+*.sqlite3
+
+# ── Node / Frontend build ─────────────────────────────────────────────────────
+node_modules/
+frontend/node_modules/
+dist/
+dist-ssr/
+frontend/dist/
+*.local
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── Sensitive / credentials ───────────────────────────────────────────────────
+firebase-admin.json
+*.pem
+*.key
+.env.*
+!.env.example
+
+# ── Uploads (user content, not source code) ───────────────────────────────────
+backend/uploads/
+uploads/
+
+# ── Local dev / deployment scripts (not needed in repo) ──────────────────────
+start.bat
+deploy.ps1
+test_update.py
+
+# ── Data export / debug files ─────────────────────────────────────────────────
+users_summary_output.txt
+*.txt.bak
+logs/
+*.log

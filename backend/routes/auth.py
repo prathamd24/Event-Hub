@@ -1,17 +1,41 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from middleware.auth_middleware import jwt_required, get_jwt_identity, firebase_token_required
 import firebase_admin
 from firebase_admin import auth as firebase_auth
 from extensions import db
 from models import User, College
+from flask_limiter import Limiter
 
 auth_bp = Blueprint('auth', __name__)
 
 # Hardcoded: only this email may be PLATFORM_ADMIN
 PLATFORM_ADMIN_EMAIL = 'prathamkumarhr@gmail.com'
 
+
+def _check_rate_limit(limit_string: str):
+    """
+    Programmatic rate-limit check using the shared Limiter stored in current_app.
+    Call at the very start of a route handler to enforce a per-IP limit.
+    Returns a 429 Response if the limit is exceeded, or None if OK.
+    """
+    limiter: Limiter = current_app.extensions.get('limiter')
+    if limiter is None:
+        return None  # Limiter not configured — skip silently
+    try:
+        limiter.limit(limit_string)(lambda: None)()
+        return None  # Within limit
+    except Exception:
+        from flask import make_response
+        return make_response(jsonify({
+            'error': 'Too many requests. Please slow down and try again later.'
+        }), 429)
+
 @auth_bp.route('/google-login', methods=['POST'])
 def google_login():
+    # Rate limit: 20 login attempts per minute per IP (brute-force protection)
+    limit_response = _check_rate_limit("20/minute")
+    if limit_response:
+        return limit_response
     try:
         data = request.get_json()
         id_token = data.get('idToken')
@@ -62,6 +86,10 @@ def google_login():
 @auth_bp.route('/login', methods=['POST'])
 @jwt_required()
 def login():
+    # Rate limit: 20 login attempts per minute per IP (brute-force protection)
+    limit_response = _check_rate_limit("20/minute")
+    if limit_response:
+        return limit_response
     # Since Firebase handles actual authentication, the frontend just calls /login
     # with the Firebase token in the header. Our jwt_required middleware will 
     # verify it and set request.user. We just need to return the user details.
@@ -85,6 +113,10 @@ def login():
 @auth_bp.route('/register', methods=['POST'])
 @firebase_token_required()
 def register():
+    # Rate limit: 5 registrations per minute per IP (anti-spam account creation)
+    limit_response = _check_rate_limit("5/minute")
+    if limit_response:
+        return limit_response
     data = request.get_json()
     name = data.get('name', '').strip()
     college_id = data.get('collegeId')
@@ -134,6 +166,10 @@ def register():
 @auth_bp.route('/register-college', methods=['POST'])
 @firebase_token_required()
 def register_college():
+    # Rate limit: 5 college registrations per minute per IP (anti-spam)
+    limit_response = _check_rate_limit("5/minute")
+    if limit_response:
+        return limit_response
     data = request.get_json()
     
     college_name = data.get('collegeName', '').strip()

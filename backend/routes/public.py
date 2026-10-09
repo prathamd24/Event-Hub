@@ -4,6 +4,7 @@ from datetime import date
 from extensions import db
 from sqlalchemy import or_, and_
 from utils.event_utils import update_event_status_logic
+from utils.cache import response_cache
 
 public_bp = Blueprint('public', __name__)
 
@@ -20,11 +21,20 @@ def get_viewer_college_id():
 def get_colleges():
     try:
         limit = request.args.get('limit', type=int)
+        cache_key = f"public_colleges_limit_{limit}"
+
+        cached = response_cache.get(cache_key)
+        if cached is not None:
+            return jsonify(cached), 200
+
         query = College.query.filter(College.status.ilike('APPROVED'))
         if limit:
             query = query.limit(limit)
         colleges = query.all()
-        return jsonify([c.to_dict() for c in colleges])
+        data = [c.to_dict() for c in colleges]
+
+        response_cache.set(cache_key, data, ttl_seconds=120)  # 2-minute TTL
+        return jsonify(data)
     except Exception as e:
         import traceback
         traceback_str = traceback.format_exc()
@@ -112,11 +122,15 @@ def get_club(club_id):
 @public_bp.route('/events', methods=['GET'])
 def get_public_events():
     try:
+        cached = response_cache.get("public_events")
+        if cached is not None:
+            return jsonify(cached), 200
+
         # Auto-update statuses on fetch
         all_active = Event.query.filter(Event.status.in_(["UPCOMING", "ONGOING"])).all()
         for ev in all_active:
             update_event_status_logic(ev)
-            
+
         from sqlalchemy import or_
         events = Event.query.filter(
             Event.status.in_(["UPCOMING", "ONGOING"]),
@@ -126,9 +140,9 @@ def get_public_events():
             )
         ).order_by(Event.event_date.asc()).all()
 
-        return jsonify({
-            "events": [e.to_dict() for e in events]
-        }), 200
+        data = {"events": [e.to_dict() for e in events]}
+        response_cache.set("public_events", data, ttl_seconds=60)  # 1-minute TTL
+        return jsonify(data), 200
 
     except Exception as e:
         import traceback
@@ -144,16 +158,22 @@ def get_event(event_id):
 @public_bp.route('/stats', methods=['GET'])
 def get_stats():
     try:
+        cached = response_cache.get("public_stats")
+        if cached is not None:
+            return jsonify(cached), 200
+
         total_colleges = College.query.filter_by(status='APPROVED').count()
         total_clubs = Club.query.filter_by(status='APPROVED').count()
         total_events = Event.query.filter_by(status='UPCOMING').count()
         total_students = User.query.filter_by(role='STUDENT').count()
-        return jsonify({
+        data = {
             'totalColleges': total_colleges,
             'totalClubs': total_clubs,
             'totalEvents': total_events,
             'totalStudents': total_students
-        })
+        }
+        response_cache.set("public_stats", data, ttl_seconds=120)  # 2-minute TTL
+        return jsonify(data)
     except Exception as e:
         import traceback
         traceback_str = traceback.format_exc()

@@ -5,6 +5,7 @@ from flask_limiter.util import get_remote_address
 import os
 
 from extensions import db, bcrypt
+from utils.logging_utils import logger, log_request_start, log_request_end, log_unhandled_exception
 
 # ── Rate Limiter (shared across blueprints) ─────────────────────────────────
 limiter = Limiter(
@@ -296,6 +297,9 @@ def auto_update_event_statuses(app=None):
 
         if changed:
             db.session.commit()
+            # Invalidate public events cache so next request gets fresh data
+            from utils.cache import response_cache
+            response_cache.delete("public_events")
             print("[Scheduler] Event statuses updated")
     except Exception as e:
         db.session.rollback()
@@ -440,6 +444,10 @@ def create_app():
     bcrypt.init_app(app)
     limiter.init_app(app)
 
+    # ── Structured request logging ──────────────────────────────────────────
+    app.before_request(log_request_start)
+    app.after_request(log_request_end)
+
     # ── CORS — restrict to known origins only ──────────────────────────────
     allowed_origins = [
         "https://event-hub-8fe51.web.app",
@@ -515,21 +523,13 @@ def create_app():
     # ── Start background scheduler ──────────────────────────────────────────
     @app.errorhandler(500)
     def handle_500(e):
-        import traceback
-        return jsonify({
-            "error": "Internal Server Error",
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        log_unhandled_exception(e)
+        return jsonify({"error": "Internal Server Error"}), 500
 
     @app.errorhandler(Exception)
     def handle_exception(e):
-        import traceback
-        return jsonify({
-            "error": "Unhandled Exception",
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        log_unhandled_exception(e)
+        return jsonify({"error": "An unexpected error occurred"}), 500
 
     return app
 
