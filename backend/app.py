@@ -481,6 +481,13 @@ def create_app():
             response_cache.invalidate_public_caches()
         return response
 
+    # ── Keep staging hidden from search engines ────────────────────────────
+    @app.after_request
+    def _staging_noindex(response):
+        if os.environ.get("APP_ENV", "").strip().lower() == "staging":
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return response
+
     # ── Gzip compression fallback (if host didn't compress JSON/text) ──────
     @app.after_request
     def _gzip_compress(response):
@@ -559,7 +566,8 @@ def create_app():
 
     @app.route('/')
     def health_check():
-        return jsonify({"status": "ok", "message": "Event Hub API is running"}), 200
+        version = os.environ.get('APP_VERSION') or os.environ.get('RENDER_GIT_COMMIT', 'dev')[:12]
+        return jsonify({"status": "ok", "message": "Event Hub API is running", "version": version}), 200
 
     @app.route('/health')
     def health_deep():
