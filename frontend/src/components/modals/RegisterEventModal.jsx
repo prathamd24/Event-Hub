@@ -14,6 +14,7 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
     const [screenshot, setScreenshot] = useState(null);
     const [preview, setPreview] = useState(null);
     const [transactionId, setTransactionId] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
     const fileInputRef = useRef(null);
     const abortRef = useRef(null);
     const BASE = BACKEND_URL;
@@ -47,17 +48,24 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
             setPreview(URL.createObjectURL(file));
             setUploadError('');
             setUploadProgress(0);
+            setFieldErrors((prev) => ({ ...prev, screenshot: '' }));
         }
     };
 
     const handleRegistration = async () => {
-        if (isPaid && !screenshot) {
-            toast('Please upload your payment screenshot', 'error');
-            return;
-        }
-        if (isPaid && !transactionId.trim()) {
-            toast('Please enter the Transaction ID / Reference No.', 'error');
-            return;
+        if (isPaid) {
+            const nextErrors = {};
+            if (!screenshot) {
+                nextErrors.screenshot = 'Select a payment screenshot (JPG, PNG, or WEBP, max 5MB) to continue.';
+            }
+            if (!transactionId.trim()) {
+                nextErrors.transactionId = 'Enter the 12-digit transaction or reference number from your payment app.';
+            }
+            if (Object.keys(nextErrors).length > 0) {
+                setFieldErrors(nextErrors);
+                return;
+            }
+            setFieldErrors({});
         }
 
         setLoading(true);
@@ -217,17 +225,34 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
                                             </div>
                                         )}
                                     </div>
+                                    {fieldErrors.screenshot && (
+                                        <p id="reg-screenshot-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                            {fieldErrors.screenshot}
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div>
                                     <p className="text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2 font-display italic">2. Transaction ID / Reference No.</p>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         placeholder="Enter the 12-digit Ref No."
                                         value={transactionId}
-                                        onChange={(e) => setTransactionId(e.target.value)}
-                                        className="w-full bg-white/[0.03] border border-white/10 rounded-xl px-4 py-3 text-white text-xs outline-none focus:border-indigo-500/50 transition-all font-bold placeholder:text-slate-700 placeholder:font-normal"
+                                        onChange={(e) => {
+                                            setTransactionId(e.target.value);
+                                            if (fieldErrors.transactionId) {
+                                                setFieldErrors((prev) => ({ ...prev, transactionId: '' }));
+                                            }
+                                        }}
+                                        aria-invalid={Boolean(fieldErrors.transactionId)}
+                                        aria-describedby={fieldErrors.transactionId ? 'reg-txn-error' : undefined}
+                                        className={`w-full bg-white/[0.03] border rounded-xl px-4 py-3 text-white text-xs outline-none transition-all font-bold placeholder:text-slate-700 placeholder:font-normal ${fieldErrors.transactionId ? 'border-red-500/70 focus:border-red-400' : 'border-white/10 focus:border-indigo-500/50'}`}
                                     />
+                                    {fieldErrors.transactionId && (
+                                        <p id="reg-txn-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                            {fieldErrors.transactionId}
+                                        </p>
+                                    )}
                                 </div>
                             </div>
                         </div>

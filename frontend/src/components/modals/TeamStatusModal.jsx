@@ -14,6 +14,7 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
     const [selectedFile, setSelectedFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
     const [paymentRef, setPaymentRef] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
     const abortRef = useRef(null);
 
     useEffect(() => {
@@ -56,16 +57,25 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
             setSelectedFile(file);
             setUploadError('');
             setUploadProgress(0);
+            setFieldErrors((prev) => ({ ...prev, screenshot: '' }));
             const reader = new FileReader();
             reader.onloadend = () => setPreviewUrl(reader.result);
             reader.readAsDataURL(file);
         }
     };
     const handlePayment = async () => {
-        if (!selectedFile || !paymentRef.trim()) {
-            toast('Please upload a screenshot and enter Ref No.', 'error');
+        const nextErrors = {};
+        if (!selectedFile) {
+            nextErrors.screenshot = 'Attach a screenshot of your payment (PNG or JPG, max 5MB) before submitting.';
+        }
+        if (!paymentRef.trim()) {
+            nextErrors.paymentRef = 'Enter the transaction reference number from your payment app.';
+        }
+        if (Object.keys(nextErrors).length > 0) {
+            setFieldErrors(nextErrors);
             return;
         }
+        setFieldErrors({});
         setSubmitting(true);
         setUploadError('');
         setUploadProgress(0);
@@ -274,16 +284,33 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                                             >✕</button>
                                                         </div>
                                                     )}
+                                                    {fieldErrors.screenshot && (
+                                                        <p id="team-screenshot-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                                            {fieldErrors.screenshot}
+                                                        </p>
+                                                    )}
                                                 </div>
                                                 <div className="space-y-3">
                                                     <label className="text-slate-500 text-[9px] font-black uppercase tracking-widest mb-1 block px-1 italic">Transaction Ref No.</label>
-                                                    <input 
-                                                        type="text" 
+                                                    <input
+                                                        type="text"
                                                         placeholder="Enter Txn / Ref No."
                                                         value={paymentRef}
-                                                        onChange={(e) => setPaymentRef(e.target.value)}
-                                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white text-xs outline-none focus:border-indigo-500/50 transition-all font-bold placeholder:text-slate-800 placeholder:font-normal"
+                                                        onChange={(e) => {
+                                                            setPaymentRef(e.target.value);
+                                                            if (fieldErrors.paymentRef) {
+                                                                setFieldErrors((prev) => ({ ...prev, paymentRef: '' }));
+                                                            }
+                                                        }}
+                                                        aria-invalid={Boolean(fieldErrors.paymentRef)}
+                                                        aria-describedby={fieldErrors.paymentRef ? 'team-txn-error' : undefined}
+                                                        className={`w-full bg-black/40 border rounded-xl px-4 py-3 text-white text-xs outline-none transition-all font-bold placeholder:text-slate-800 placeholder:font-normal ${fieldErrors.paymentRef ? 'border-red-500/70 focus:border-red-400' : 'border-white/10 focus:border-indigo-500/50'}`}
                                                     />
+                                                    {fieldErrors.paymentRef && (
+                                                        <p id="team-txn-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                                            {fieldErrors.paymentRef}
+                                                        </p>
+                                                    )}
                                                 </div>
                                             </div>
                                             <UploadProgress
@@ -296,7 +323,7 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                             />
                                             <button
                                                 onClick={handlePayment}
-                                                disabled={submitting || !selectedFile || !paymentRef.trim()}
+                                                disabled={submitting}
                                                 className="w-full min-h-[44px] py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-[10px] uppercase tracking-[0.2em] shadow-xl shadow-indigo-600/20 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
                                             >
                                                 {submitting ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Confirm Payment 💸'}
