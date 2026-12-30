@@ -25,7 +25,7 @@ class Config:
     _db_url = _require_env(
         'DATABASE_URL',
         dev_fallback='postgresql://postgres:postgres123@localhost/college_event_hub'
-    )
+    ).strip()
     if _db_url.startswith("postgres://"):
         _db_url = _db_url.replace("postgres://", "postgresql+psycopg2://", 1)
     elif _db_url.startswith("postgresql://"):
@@ -39,19 +39,21 @@ class Config:
         from urllib.parse import urlparse
         parsed = urlparse(_db_url)
         host = (parsed.hostname or "").lower()
+        query = (parsed.query or "").lower()
         connect_args = {"connect_timeout": 10}
 
-        if host.endswith(".neon.tech"):
-            # Neon requires SNI or an explicit endpoint=<id> startup option on older libpq.
-            # Passing connect_args["options"] overrides any URL ?options= param, and Neon's
-            # PgBouncer pooler (-pooler) rejects startup -c statement_timeout=.
-            endpoint_id = host.split(".", 1)[0].removesuffix("-pooler")
-            if "-pooler" in host.split(".", 1)[0]:
-                connect_args["options"] = f"endpoint={endpoint_id}"
-            else:
-                connect_args["options"] = f"endpoint={endpoint_id} -c statement_timeout=10000"
-        else:
+        # Never set connect_args["options"] on Neon or when the URL already contains
+        # options= — passing options via connect_args overrides URL params and breaks
+        # Neon's SNI / PgBouncer pooler routing (c69cc44 worked cleanly without it).
+        is_neon = "neon.tech" in host
+        url_has_options = "options=" in query
+        if not is_neon and not url_has_options:
             connect_args["options"] = "-c statement_timeout=10000"
+
+        print(
+            f"[DB] scheme={parsed.scheme} is_neon={is_neon} "
+            f"url_has_options={url_has_options} set_options={'options' in connect_args}"
+        )
 
         SQLALCHEMY_ENGINE_OPTIONS = {
             "pool_pre_ping": True,
