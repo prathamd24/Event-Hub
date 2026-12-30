@@ -1,5 +1,6 @@
 flask
 flask-sqlalchemy
+sqlalchemy>=2.0,<2.1
 flask-jwt-extended
 flask-cors
 flask-bcrypt
