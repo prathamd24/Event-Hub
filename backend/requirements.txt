@@ -9,7 +9,7 @@ python-dotenv
 pillow
 firebase-admin==6.5.0
 gunicorn
-APScheduler==3.10.4
+APScheduler==3.11.4
 Flask-Limiter==3.5.0
 cloudinary==1.36.0
 Werkzeug>=2.3.0
