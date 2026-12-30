@@ -45,9 +45,17 @@ class TestStructuredLogging(EventHubTestCase):
         self.assertNotIn("alice@example.com", record["msg"])
 
     def test_otp_endpoint_never_logs_code_or_email(self):
+        # /api/otp is disabled in production; mount otp_bp only on this isolated test client
+        # so we still verify redaction while the blueprint code remains in the repo.
+        from app import create_app
+        from routes.otp import otp_bp
+        otp_app = create_app()
+        otp_app.config["TESTING"] = True
+        otp_app.register_blueprint(otp_bp, url_prefix="/api/otp")
         buf = io.StringIO()
-        with redirect_stdout(buf):
-            r = self.client.post("/api/otp/send-email", json={"email": "secretuser@college.edu"})
+        with otp_app.app_context():
+            with redirect_stdout(buf):
+                r = otp_app.test_client().post("/api/otp/send-email", json={"email": "secretuser@college.edu"})
         self.assertEqual(r.status_code, 200)
         out = buf.getvalue()
         self.assertNotIn("secretuser@college.edu", out)
@@ -56,3 +64,4 @@ class TestStructuredLogging(EventHubTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
