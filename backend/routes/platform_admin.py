@@ -391,10 +391,15 @@ def get_all_registrations():
 @role_required('PLATFORM_ADMIN')
 def nuke_test_data():
     """
-    DESTRUCTIVE: Wipes all data except the Platform Admin user.
-    Requires confirmation key in the request body: { "confirm": "NUKE_ALL_DATA" }
+    DESTRUCTIVE: Disabled outside explicit local development/testing.
+    Requires BOTH FLASK_ENV in ('development', 'testing') AND ALLOW_NUKE_TEST_DATA=true.
     """
-    data = request.get_json() or {}
+    import os
+    env = (os.environ.get('FLASK_ENV') or 'production').lower()
+    if env not in ('development', 'testing') or os.environ.get('ALLOW_NUKE_TEST_DATA') != 'true':
+        return jsonify({'error': 'This endpoint is disabled in this environment.'}), 403
+
+    data = request.get_json(silent=True) or {}
     if data.get('confirm') != 'NUKE_ALL_DATA':
         return jsonify({'error': 'Confirmation key required. Send { "confirm": "NUKE_ALL_DATA" }'}), 400
 
@@ -437,6 +442,6 @@ def nuke_test_data():
 
     except Exception as e:
         db.session.rollback()
-        import traceback
-        traceback.print_exc()
-        return jsonify({'error': str(e)}), 500
+        from utils.logging_utils import logger
+        logger.error("nuke_test_data_error", error=str(e))
+        return jsonify({'error': 'Internal Server Error'}), 500
