@@ -516,6 +516,24 @@ def create_app():
     def health_check():
         return jsonify({"status": "ok", "message": "Event Hub API is running"}), 200
 
+    @app.route('/health')
+    def health_deep():
+        """Readiness/health endpoint used by Render healthCheckPath."""
+        from sqlalchemy import text
+        try:
+            db.session.execute(text("SELECT 1"))
+            return jsonify({"status": "ok", "db": "ok"}), 200
+        except Exception as e:
+            db.session.rollback()
+            logger.error("health_check_db_failed", error=str(e))
+            return jsonify({"status": "degraded", "db": "error"}), 503
+
+    @app.route('/api/platform-admin/metrics', methods=['GET'])
+    @role_required('PLATFORM_ADMIN')
+    def get_metrics():
+        from utils.metrics import latency_tracker
+        return jsonify(latency_tracker.snapshot()), 200
+
     @app.route('/uploads/<path:filename>')
     def uploaded_file(filename):
         return send_from_directory(
