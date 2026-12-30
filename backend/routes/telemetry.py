@@ -107,6 +107,10 @@ def ingest_event():
     Open to all (guests + logged-in users) so we can track everyone.
     Silently succeeds even on bad data.
     """
+    from utils.rate_limit import check_rate_limit
+    limit_resp = check_rate_limit("60/minute", scope="telemetry_ingest")
+    if limit_resp:
+        return limit_resp
     try:
         data = request.get_json(silent=True) or {}
         event_type  = str(data.get('event_type', 'UNKNOWN'))[:100]
@@ -238,9 +242,13 @@ def get_stats():
 @role_required('PLATFORM_ADMIN')
 def ask_ai():
     """
-    Convert a plain-English question into a safe SQLite SELECT query using
-    Google Gemini, execute it, and return the results.
+    Convert a plain-English question into a safe PostgreSQL SELECT query using
+    Google Gemini, execute it inside a read-only transaction, and return results.
     """
+    from utils.rate_limit import check_rate_limit
+    limit_resp = check_rate_limit("10/minute", scope="telemetry_ask")
+    if limit_resp:
+        return limit_resp
     api_key = os.environ.get('GEMINI_API_KEY')
     if not api_key:
         return jsonify({'error': 'AI not configured — set GEMINI_API_KEY in environment.'}), 503

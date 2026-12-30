@@ -14,7 +14,7 @@ from utils.logging_utils import logger, log_request_start, log_request_end, log_
 limiter = Limiter(
     key_func=get_remote_address,
     default_limits=[],          # no global limit; we add per-route limits
-    storage_uri="memory://",    # swap to redis:// in production
+    storage_uri=os.environ.get("RATELIMIT_STORAGE_URI", "memory://"),
 )
 
 
@@ -454,7 +454,9 @@ def start_scheduler(app):
 
 
 def create_app():
+    from werkzeug.middleware.proxy_fix import ProxyFix
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.config.from_object('config.Config')
 
     db.init_app(app)

@@ -13,22 +13,9 @@ PLATFORM_ADMIN_EMAIL = 'prathamkumarhr@gmail.com'
 
 
 def _check_rate_limit(limit_string: str):
-    """
-    Programmatic rate-limit check using the shared Limiter stored in current_app.
-    Call at the very start of a route handler to enforce a per-IP limit.
-    Returns a 429 Response if the limit is exceeded, or None if OK.
-    """
-    limiter: Limiter = current_app.extensions.get('limiter')
-    if limiter is None:
-        return None  # Limiter not configured — skip silently
-    try:
-        limiter.limit(limit_string)(lambda: None)()
-        return None  # Within limit
-    except Exception:
-        from flask import make_response
-        return make_response(jsonify({
-            'error': 'Too many requests. Please slow down and try again later.'
-        }), 429)
+    """Enforce per-IP / per-user rate limit and return 429 with Retry-After."""
+    from utils.rate_limit import check_rate_limit
+    return check_rate_limit(limit_string)
 
 @auth_bp.route('/google-login', methods=['POST'])
 def google_login():
@@ -129,6 +116,9 @@ def register():
     if not name or not email:
         return jsonify({'error': 'Name and valid Firebase email required'}), 400
 
+    if not college_id and not (college_name_manual and college_name_manual.strip()):
+        return jsonify({'error': 'College selection is required to register.'}), 400
+
     # Prevent anyone from self-registering as or over the platform admin account
     if email == PLATFORM_ADMIN_EMAIL:
         return jsonify({'error': 'This email is reserved for the platform administrator.'}), 403
@@ -144,6 +134,12 @@ def register():
         if not college:
             return jsonify({'error': 'Selected college is not available or approved'}), 400
 
+    roll_number = data.get('rollNumber', '').strip() or None
+    department = data.get('department', '').strip() or None
+    year_of_study = data.get('yearOfStudy', '').strip() or None
+    semester = data.get('semester', '').strip() or None
+    phone = data.get('phone', '').strip() or None
+
     user = User(
         name=name,
         email=email,
@@ -152,6 +148,11 @@ def register():
         role='STUDENT',
         college_id=college_id,
         college_name_manual=college_name_manual,
+        roll_number=roll_number,
+        department=department,
+        year_of_study=year_of_study,
+        semester=semester,
+        phone=phone,
         is_active=True
     )
     db.session.add(user)
@@ -171,32 +172,50 @@ def register_college():
     if limit_response:
         return limit_response
     data = request.get_json()
-    
+
+    # ── Required fields ─────────────────────────────────────────────────────
     college_name = data.get('collegeName', '').strip()
     location = data.get('location', '').strip()
-    website = data.get('website', '').strip()
-    description = data.get('description', '').strip()
-    
-    type_val = data.get('type', '').strip() or None
+    state = data.get('state', '').strip() or None
     affiliation = data.get('affiliation', '').strip() or None
+
+    if not college_name or not location or not affiliation:
+        return jsonify({'error': 'College name, city, and university affiliation are required'}), 400
+
+    # ── Optional college details ─────────────────────────────────────────────
+    website = data.get('website', '').strip() or None
+    description = data.get('description', '').strip() or None
+    type_val = data.get('type', '').strip() or None
     contact_email = data.get('contactEmail', '').strip() or None
     naac_grade = data.get('naacGrade', '').strip() or None
-    
+    pin_code = data.get('pinCode', '').strip() or None
+    phone = data.get('phone', '').strip() or None
+    instagram = data.get('instagram', '').strip() or None
+    facebook = data.get('facebook', '').strip() or None
+    linkedin = data.get('linkedin', '').strip() or None
+    ugc_recognized = data.get('ugcRecognized', '').strip() or None
+    aiu_member = data.get('aiuMember', '').strip() or None
+    autonomous_status = data.get('autonomousStatus', '').strip() or None
+    total_students = data.get('totalStudents', '').strip() or None
+
     established_year = data.get('establishedYear')
     if established_year:
         try:
             established_year = int(established_year)
         except ValueError:
             established_year = None
-    
+
+    # ── Admin details ────────────────────────────────────────────────────────
     admin_name = data.get('adminName', '').strip()
+    admin_designation = data.get('adminDesignation', '').strip() or None
+    admin_phone = data.get('adminPhone', '').strip() or None
 
     decoded_token = request.decoded_token
     admin_email = decoded_token.get('email', '').strip().lower()
     firebase_uid = decoded_token['uid']
 
-    if not college_name or not admin_name or not admin_email:
-        return jsonify({'error': 'All fields are required'}), 400
+    if not admin_name or not admin_email:
+        return jsonify({'error': 'Admin name and email are required'}), 400
 
     # Prevent platform admin email from being used as a college admin
     if admin_email == PLATFORM_ADMIN_EMAIL:
@@ -204,7 +223,7 @@ def register_college():
 
     if User.query.filter_by(firebase_uid=firebase_uid).first() or User.query.filter_by(email=admin_email).first():
         return jsonify({'error': 'Email already registered in database'}), 409
-        
+
     if College.query.filter(College.name.ilike(college_name)).first():
         return jsonify({'error': 'A college with this name is already registered or pending'}), 409
 
@@ -218,23 +237,35 @@ def register_college():
     )
     db.session.add(user)
     db.session.flush()
-    
+
     college = College(
         name=college_name,
         location=location,
+        state=state,
+        pin_code=pin_code,
         website=website,
         description=description,
         type=type_val,
         affiliation=affiliation,
         established_year=established_year,
         contact_email=contact_email,
+        phone=phone,
         naac_grade=naac_grade,
+        instagram=instagram,
+        facebook=facebook,
+        linkedin=linkedin,
+        ugc_recognized=ugc_recognized,
+        aiu_member=aiu_member,
+        autonomous_status=autonomous_status,
+        total_students=total_students,
+        admin_designation=admin_designation,
+        admin_phone=admin_phone,
         status='PENDING',
         admin_id=user.id
     )
     db.session.add(college)
     db.session.flush()
-    
+
     user.college_id = college.id
     db.session.commit()
 

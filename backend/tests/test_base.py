@@ -23,6 +23,7 @@ from app import create_app  # noqa: E402
 from extensions import db  # noqa: E402
 from models import College, Club, Event, EventRegistration, TeamRegistration, TeamMember, User, ClubCoordinator  # noqa: E402
 from utils.cache import response_cache  # noqa: E402
+from utils.rate_limit import reset_rate_limits  # noqa: E402
 
 
 class EventHubTestCase(unittest.TestCase):
@@ -42,6 +43,7 @@ class EventHubTestCase(unittest.TestCase):
         db.drop_all()
         db.create_all()
         response_cache.clear()
+        reset_rate_limits()
         self._seed_fixtures()
 
         # Mock Firebase token verification: token == "tok:<firebase_uid>"

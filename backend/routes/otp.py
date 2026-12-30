@@ -1,6 +1,8 @@
 from flask import Blueprint, request, jsonify
 from extensions import db
 from models import OTP
+from utils.rate_limit import check_rate_limit
+from utils.logging_utils import logger
 import random
 import string
 from datetime import datetime, timedelta
@@ -54,7 +56,10 @@ def send_otp_email(email, code):
 
 @otp_bp.route('/send-email', methods=['POST'])
 def send_email_otp():
-    data = request.get_json()
+    limit_resp = check_rate_limit("3/minute", scope="otp_send")
+    if limit_resp:
+        return limit_resp
+    data = request.get_json(silent=True) or {}
     email = data.get('email')
     
     if not email:
@@ -83,7 +88,10 @@ def send_email_otp():
 
 @otp_bp.route('/verify', methods=['POST'])
 def verify_otp():
-    data = request.get_json()
+    limit_resp = check_rate_limit("10/minute", scope="otp_verify")
+    if limit_resp:
+        return limit_resp
+    data = request.get_json(silent=True) or {}
     identifier = data.get('identifier')
     code = data.get('code')
 
