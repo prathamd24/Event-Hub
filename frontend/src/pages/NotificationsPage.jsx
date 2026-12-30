@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { NotificationSkeleton } from '../components/Skeleton';
 import EmptyState from '../components/EmptyState';
 import { toast } from '../components/Toast';
+import { scheduleUndoableAction, DEFAULT_UNDO_DELAY_MS } from '../utils/undoAction';
 
 export default function NotificationsPage() {
     const { user } = useAuth();
@@ -59,17 +60,40 @@ export default function NotificationsPage() {
         }
     };
 
-    const deleteNotification = async (id, e) => {
+    const deleteNotification = (id, e) => {
         e.preventDefault();
         e.stopPropagation();
-        const previous = notifications;
+        const index = notifications.findIndex(n => n.id === id);
+        if (index === -1) return;
+        const removed = notifications[index];
+
         setNotifications(prev => prev.filter(n => n.id !== id));
-        try {
-            await api.delete(`/api/notifications/${id}`);
-        } catch (err) {
-            setNotifications(previous);
-            toast(err.userMessage || 'Could not delete notification. Restored.', 'error');
-        }
+
+        const restore = () => {
+            setNotifications(prev => {
+                if (prev.some(n => n.id === removed.id)) return prev;
+                const next = [...prev];
+                next.splice(Math.min(index, next.length), 0, removed);
+                return next;
+            });
+        };
+
+        const action = scheduleUndoableAction({
+            delayMs: DEFAULT_UNDO_DELAY_MS,
+            onCommit: () => api.delete(`/api/notifications/${id}`),
+            onUndo: restore,
+            onCommitError: (err) => {
+                restore();
+                toast(err.userMessage || 'Could not delete notification. Restored.', 'error');
+            },
+        });
+
+        toast('Notification deleted', {
+            type: 'info',
+            duration: DEFAULT_UNDO_DELAY_MS,
+            actionLabel: 'Undo',
+            onAction: () => action.cancel(),
+        });
     };
 
     const filteredNotifications = notifications.filter(n => {
@@ -169,7 +193,7 @@ export default function NotificationsPage() {
                                         <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 shadow-[0_0_10px_rgba(99,102,241,0.6)]" />
                                     </div>
                                 )}
-                                <div className="flex items-center justify-center flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity pl-2">
+                                <div className="flex items-center justify-center flex-shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity pl-2">
                                     <button 
                                         onClick={(e) => deleteNotification(n.id, e)}
                                         className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-rose-400 p-2 rounded-lg hover:bg-rose-500/10 transition-colors"
