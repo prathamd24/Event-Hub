@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import LoadingSpinner from '../components/LoadingSpinner';
+import { NotificationSkeleton } from '../components/Skeleton';
+import EmptyState from '../components/EmptyState';
+import { toast } from '../components/Toast';
 
 export default function NotificationsPage() {
     const { user } = useAuth();
@@ -28,31 +30,37 @@ export default function NotificationsPage() {
     }, [user]);
 
     const markAsRead = async (id) => {
+        const previous = notifications;
+        setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
         try {
             await api.post(`/api/notifications/${id}/read`);
-            setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
         } catch (err) {
-            console.error('Error marking read:', err);
+            setNotifications(previous);
+            toast(err.userMessage || 'Could not mark notification as read. Reverted.', 'error');
         }
     };
 
     const markAllRead = async () => {
+        const previous = notifications;
+        setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
         try {
             await api.post('/api/notifications/read-all');
-            setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
         } catch (err) {
-            console.error('Error marking all read:', err);
+            setNotifications(previous);
+            toast(err.userMessage || 'Could not mark all notifications as read. Reverted.', 'error');
         }
     };
 
     const deleteNotification = async (id, e) => {
         e.preventDefault();
         e.stopPropagation();
+        const previous = notifications;
+        setNotifications(prev => prev.filter(n => n.id !== id));
         try {
             await api.delete(`/api/notifications/${id}`);
-            setNotifications(prev => prev.filter(n => n.id !== id));
         } catch (err) {
-            console.error('Error deleting notification:', err);
+            setNotifications(previous);
+            toast(err.userMessage || 'Could not delete notification. Restored.', 'error');
         }
     };
 
@@ -62,7 +70,17 @@ export default function NotificationsPage() {
         return true;
     });
 
-    if (loading) return <LoadingSpinner />;
+    if (loading) {
+        return (
+            <div className="max-w-4xl mx-auto py-8 px-4">
+                <div className="h-9 w-56 bg-slate-800 rounded-lg mb-3 animate-pulse" />
+                <div className="h-4 w-72 bg-slate-800/60 rounded mb-8 animate-pulse" />
+                <div className="bg-slate-900/50 border border-white/5 rounded-3xl overflow-hidden">
+                    <NotificationSkeleton count={5} />
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="max-w-4xl mx-auto py-8 px-4 animate-fadeIn">
@@ -94,10 +112,15 @@ export default function NotificationsPage() {
 
             <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-3xl overflow-hidden shadow-2xl">
                 {filteredNotifications.length === 0 ? (
-                    <div className="p-20 text-center">
-                        <span className="text-6xl block mb-6 opacity-20">📭</span>
-                        <h3 className="text-xl font-bold text-white mb-2">No notifications found</h3>
-                        <p className="text-slate-500">You're all caught up! New activity will appear here.</p>
+                    <div className="p-8">
+                        <EmptyState
+                            icon="📭"
+                            title="No notifications found"
+                            description={filter !== 'ALL' ? 'No notifications match this filter.' : "You're all caught up! Event updates and team invites will appear here."}
+                            actionLabel={filter !== 'ALL' ? 'Show All Notifications' : 'Browse Events'}
+                            onAction={filter !== 'ALL' ? () => setFilter('ALL') : undefined}
+                            actionTo={filter !== 'ALL' ? undefined : '/events'}
+                        />
                     </div>
                 ) : (
                     <div className="divide-y divide-white/5">
@@ -141,8 +164,9 @@ export default function NotificationsPage() {
                                 <div className="flex items-center justify-center flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity pl-2">
                                     <button 
                                         onClick={(e) => deleteNotification(n.id, e)}
-                                        className="text-slate-500 hover:text-rose-400 p-2 rounded-lg hover:bg-rose-500/10 transition-colors"
+                                        className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-rose-400 p-2 rounded-lg hover:bg-rose-500/10 transition-colors"
                                         title="Delete notification"
+                                        aria-label="Delete notification"
                                     >
                                         🗑️
                                     </button>

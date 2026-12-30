@@ -30,9 +30,14 @@ export default function CookieBanner() {
                     transition={{ type: 'spring', stiffness: 200, damping: 20 }}
                     className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 z-50 md:max-w-md w-full bg-slate-800/90 backdrop-blur-xl border border-white/10 p-5 rounded-2xl shadow-2xl overflow-hidden"
                 >
-                    <div className="absolute top-0 right-0 p-3" onClick={() => setIsVisible(false)}>
-                        <X className="w-4 h-4 text-slate-400 hover:text-white cursor-pointer transition-colors" />
-                    </div>
+                    <button
+                        type="button"
+                        aria-label="Dismiss cookie notice"
+                        onClick={() => setIsVisible(false)}
+                        className="absolute top-1 right-1 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/5 transition-colors"
+                    >
+                        <X className="w-4 h-4 text-slate-400 hover:text-white transition-colors" />
+                    </button>
 
                     <div className="flex items-start gap-4 pr-4">
                         <div className="p-2 bg-indigo-500/20 rounded-full shrink-0">

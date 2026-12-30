@@ -4,7 +4,9 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import EventCard from '../components/EventCard';
 import CollegeCard from '../components/CollegeCard';
-import LoadingSpinner from '../components/LoadingSpinner';
+import { EventGridSkeleton } from '../components/Skeleton';
+import EmptyState from '../components/EmptyState';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import RegisterEventModal from '../components/modals/RegisterEventModal';
 import TeamRegisterModal from '../components/modals/TeamRegisterModal';
 import Footer from '../components/Footer';
@@ -16,6 +18,7 @@ export default function HomePage() {
     const [topColleges, setTopColleges] = useState([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
+    const debouncedSearch = useDebouncedValue(search, 300);
     const [myRegistrations, setMyRegistrations] = useState([]);
     const [selectedEvent, setSelectedEvent] = useState(null);
     const [showTeamModal, setShowTeamModal] = useState(false);
@@ -89,7 +92,18 @@ export default function HomePage() {
         }
     }, [authLoading]);
 
-    if (loading) return <LoadingSpinner />;
+    if (loading) {
+        return (
+            <div className="space-y-12 py-16">
+                <div className="max-w-2xl mx-auto text-center space-y-4 animate-pulse">
+                    <div className="h-6 w-48 bg-slate-800 rounded-full mx-auto" />
+                    <div className="h-14 w-3/4 bg-slate-800 rounded-2xl mx-auto" />
+                    <div className="h-5 w-2/3 bg-slate-800/70 rounded mx-auto" />
+                </div>
+                <EventGridSkeleton count={3} />
+            </div>
+        );
+    }
 
     return (
         <div className="space-y-24 pb-12 pt-16 relative">
@@ -178,8 +192,8 @@ export default function HomePage() {
                 </div>
                 
                 <div className="flex overflow-x-auto gap-8 pb-10 no-scrollbar scroll-smooth snap-x snap-mandatory -mx-4 px-4 mask-fade-right">
-                    {latestEvents.filter(e => e.title.toLowerCase().includes(search.toLowerCase())).length > 0 ? (
-                        latestEvents.filter(e => e.title.toLowerCase().includes(search.toLowerCase())).map(event => {
+                    {latestEvents.filter(e => e.title.toLowerCase().includes(debouncedSearch.toLowerCase())).length > 0 ? (
+                        latestEvents.filter(e => e.title.toLowerCase().includes(debouncedSearch.toLowerCase())).map(event => {
                             const registration = myRegistrations.find(r => r.event?.id === event.id);
                             return (
                                 <div key={event.id} className="w-[85vw] min-w-[85vw] sm:w-[320px] sm:min-w-[320px] md:w-[400px] md:min-w-[400px] snap-center">
@@ -201,8 +215,15 @@ export default function HomePage() {
                             );
                         })
                     ) : (
-                        <div className="w-full py-16 text-center text-slate-400 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-md">
-                            No upcoming events found.
+                        <div className="w-full">
+                            <EmptyState
+                                icon="📅"
+                                title="No upcoming events found"
+                                description={debouncedSearch ? 'No events match your search.' : 'Check back soon or browse all events.'}
+                                actionLabel={debouncedSearch ? 'Clear Search' : 'Browse Events'}
+                                onAction={debouncedSearch ? () => setSearch('') : undefined}
+                                actionTo={debouncedSearch ? undefined : '/events'}
+                            />
                         </div>
                     )}
                 </div>
@@ -220,15 +241,22 @@ export default function HomePage() {
                     </div>
                 </div>
                 <div className="flex overflow-x-auto gap-8 pb-10 no-scrollbar scroll-smooth snap-x snap-mandatory -mx-4 px-4 mask-fade-right">
-                    {topColleges.filter(c => c.name.toLowerCase().includes(search.toLowerCase())).length > 0 ? (
-                        topColleges.filter(c => c.name.toLowerCase().includes(search.toLowerCase())).map(college => (
+                    {topColleges.filter(c => c.name.toLowerCase().includes(debouncedSearch.toLowerCase())).length > 0 ? (
+                        topColleges.filter(c => c.name.toLowerCase().includes(debouncedSearch.toLowerCase())).map(college => (
                             <div key={college.id} className="w-[85vw] min-w-[85vw] sm:w-[320px] sm:min-w-[320px] md:w-[400px] md:min-w-[400px] snap-center">
                                 <CollegeCard college={college} />
                             </div>
                         ))
                     ) : (
-                        <div className="w-full py-16 text-center text-slate-400 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-md">
-                            No colleges registered yet.
+                        <div className="w-full">
+                            <EmptyState
+                                icon="🏫"
+                                title="No colleges registered yet"
+                                description={debouncedSearch ? 'No colleges match your search.' : 'Approved institutions will appear here.'}
+                                actionLabel={debouncedSearch ? 'Clear Search' : 'Register a College'}
+                                onAction={debouncedSearch ? () => setSearch('') : undefined}
+                                actionTo={debouncedSearch ? undefined : '/register-college'}
+                            />
                         </div>
                     )}
                 </div>

@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import ProtectedRoute from './components/ProtectedRoute';
 import Navbar from './components/Navbar';
 import axios from 'axios';
@@ -85,8 +86,18 @@ function TelemetryWatcher() {
   return null;
 }
 
+function PageTransitionWrapper({ children }) {
+  const { pathname } = useLocation();
+  return (
+    <div key={pathname} className="page-transition">
+      {children}
+    </div>
+  );
+}
+
 function App() {
   return (
+    <MotionConfig reducedMotion="user">
     <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <div className="min-h-screen flex flex-col bg-[#0f172a]">
         <TelemetryWatcher />
@@ -94,6 +105,7 @@ function App() {
 
 
 
+        <PageTransitionWrapper>
         <Routes>
           {/* ── FULL-BLEED PAGES (no container wrapper, just navbar offset) ── */}
           <Route path="/login" element={<LoginPage />} />
@@ -169,12 +181,14 @@ function App() {
             </main>
           } />
         </Routes>
+        </PageTransitionWrapper>
 
         <PushNotificationPrompt />
         <ToastContainer />
         <CookieBanner />
       </div>
     </Router>
+    </MotionConfig>
   );
 }
 

@@ -4,7 +4,8 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import EventCard from '../components/EventCard';
-import LoadingSpinner from '../components/LoadingSpinner';
+import { EventGridSkeleton } from '../components/Skeleton';
+import EmptyState from '../components/EmptyState';
 import RegisterEventModal from '../components/modals/RegisterEventModal';
 import TeamRegisterModal from '../components/modals/TeamRegisterModal';
 import Footer from '../components/Footer';
@@ -167,10 +168,10 @@ export default function EventsPage() {
                 </div>
 
                 {/* Scope / Category Chips under the search bar */}
-                <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 scrollbar-none" style={{scrollbarWidth:"none"}}>
+                <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 scrollbar-none mt-3" style={{scrollbarWidth:"none"}}>
                     <button 
                         onClick={() => setCategory('')} 
-                        className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[40px] whitespace-nowrap ${!category ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
+                        className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[44px] whitespace-nowrap ${!category ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
                     >
                         <span>All Categories</span>
                     </button>
@@ -178,7 +179,7 @@ export default function EventsPage() {
                         <button 
                             key={c}
                             onClick={() => setCategory(c)} 
-                            className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[40px] whitespace-nowrap ${category === c ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
+                            className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[44px] whitespace-nowrap ${category === c ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
                         >
                             <span>{c}</span>
                         </button>
@@ -187,7 +188,7 @@ export default function EventsPage() {
             </div>
 
             {loading ? (
-                <LoadingSpinner />
+                <EventGridSkeleton count={6} />
             ) : filtered.length > 0 ? (
                 <div className="relative">
                     <p className="text-indigo-300/80 font-bold uppercase tracking-widest text-sm mb-6 flex items-center gap-2">
@@ -218,13 +219,14 @@ export default function EventsPage() {
                     </div>
                 </div>
             ) : (
-                <div className="text-center py-20 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-md max-w-2xl mx-auto shadow-2xl">
-                    <div className="text-6xl mb-6 opacity-80">🔭</div>
-                    <h3 className="text-2xl font-display font-bold text-white mb-3">No events found</h3>
-                    <p className="text-slate-400 font-body text-lg">{search || category ? 'No events match your current filters.' : 'No upcoming events yet.'}</p>
-                    
-
-                </div>
+                <EmptyState
+                    icon="🔭"
+                    title="No events found"
+                    description={search || category ? 'No events match your current filters.' : 'Upcoming campus events will appear here.'}
+                    actionLabel={search || category ? 'Clear Filters' : 'Browse Colleges'}
+                    onAction={search || category ? () => { setSearch(''); setCategory(''); } : undefined}
+                    actionTo={search || category ? undefined : '/colleges'}
+                />
             )}
             
             {/* Premium Footer */}
