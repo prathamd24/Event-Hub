@@ -8,16 +8,24 @@ from unittest.mock import patch
 class TestTimeoutsConfig(unittest.TestCase):
     def test_postgres_engine_options_set_connect_and_statement_timeout(self):
         import config
-        with patch.dict(os.environ, {
-            "DATABASE_URL": "postgresql://u:p@localhost:5432/testdb",
-            "JWT_SECRET_KEY": "test-secret",
-            "FLASK_ENV": "testing",
-        }):
-            reloaded = importlib.reload(config)
-            opts = reloaded.Config.SQLALCHEMY_ENGINE_OPTIONS
-            self.assertTrue(opts.get("pool_pre_ping"))
-            self.assertEqual(opts["connect_args"]["connect_timeout"], 10)
-            self.assertIn("statement_timeout=10000", opts["connect_args"]["options"])
+        for raw_url in (
+            "postgresql://u:p@localhost:5432/testdb",
+            "postgres://u:p@localhost:5432/testdb",
+        ):
+            with patch.dict(os.environ, {
+                "DATABASE_URL": raw_url,
+                "JWT_SECRET_KEY": "test-secret",
+                "FLASK_ENV": "testing",
+            }):
+                reloaded = importlib.reload(config)
+                self.assertTrue(
+                    reloaded.Config.SQLALCHEMY_DATABASE_URI.startswith("postgresql+psycopg2://"),
+                    f"Expected psycopg2 driver for {raw_url}",
+                )
+                opts = reloaded.Config.SQLALCHEMY_ENGINE_OPTIONS
+                self.assertTrue(opts.get("pool_pre_ping"))
+                self.assertEqual(opts["connect_args"]["connect_timeout"], 10)
+                self.assertIn("statement_timeout=10000", opts["connect_args"]["options"])
 
         # Restore SQLite test env cleanly
         with patch.dict(os.environ, {
@@ -45,3 +53,4 @@ class TestTimeoutsConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
