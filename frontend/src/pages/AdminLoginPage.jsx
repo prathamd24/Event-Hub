@@ -2,9 +2,10 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { toast } from '../components/Toast';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, sendPasswordResetEmail } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import api from '../services/api';
+import { requestPasswordReset } from '../utils/passwordReset';
 
 /**
  * Admin Login Page — for College Admins and Club Coordinators ONLY.
@@ -15,6 +16,8 @@ export default function AdminLoginPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
+    const [resetMessage, setResetMessage] = useState('');
+    const [resetLoading, setResetLoading] = useState(false);
     const [loading, setLoading] = useState(false);
     const { setUser } = useAuth();
     const navigate = useNavigate();
@@ -35,10 +38,29 @@ export default function AdminLoginPage() {
         navigate('/');
     };
 
+    const handleForgotPassword = async () => {
+        setError('');
+        setResetMessage('');
+        setResetLoading(true);
+        try {
+            const result = await requestPasswordReset(email, {
+                sendReset: (addr) => sendPasswordResetEmail(auth, addr),
+            });
+            if (result.ok) {
+                setResetMessage(result.message);
+            } else {
+                setError(result.error);
+            }
+        } finally {
+            setResetLoading(false);
+        }
+    };
+
     const handleEmailLogin = async (e) => {
         e.preventDefault();
         setLoading(true);
         setError('');
+        setResetMessage('');
         try {
             await signInWithEmailAndPassword(auth, email, password);
             await processBackendLogin();
@@ -158,6 +180,12 @@ export default function AdminLoginPage() {
                         <p className="text-slate-400 text-sm mt-1 text-center">College Admin &amp; Club Coordinator access</p>
                     </div>
 
+                    {resetMessage && (
+                        <div role="status" className="mb-6 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-3 text-sm text-emerald-300 font-medium">
+                            {resetMessage}
+                        </div>
+                    )}
+
                     {error && (
                         <div className="mb-6 bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-4 text-sm text-red-400 flex flex-col gap-3 shadow-lg">
                             <div className="flex items-center gap-3">
@@ -191,7 +219,17 @@ export default function AdminLoginPage() {
                         </div>
 
                         <div className="space-y-1.5">
-                            <label className="text-xs font-bold text-slate-400 uppercase tracking-widest pl-1">Password</label>
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="text-xs font-bold text-slate-400 uppercase tracking-widest pl-1">Password</label>
+                                <button
+                                    type="button"
+                                    onClick={handleForgotPassword}
+                                    disabled={resetLoading || loading}
+                                    className="min-h-[44px] px-2 text-xs font-semibold text-amber-400 hover:text-amber-300 disabled:opacity-50 transition-colors"
+                                >
+                                    {resetLoading ? 'Sending...' : 'Forgot password?'}
+                                </button>
+                            </div>
                             <div className="relative group">
                                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 group-focus-within:text-amber-400 transition-colors">🔒</div>
                                 <input
