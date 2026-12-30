@@ -1,11 +1,10 @@
 from flask import Blueprint, jsonify, request
-from middleware.auth_middleware import jwt_required, get_jwt_identity
+from middleware.auth_middleware import jwt_required, get_jwt_identity, role_required
 from models import Event, EventRegistration, User
-from utils.logging_utils import log_activity
+from utils.logging_utils import log_activity, logger
+from utils.file_upload import save_file
 from extensions import db
 from datetime import datetime, date
-import os
-import uuid
 import json
 
 registration_bp = Blueprint('registration', __name__)
@@ -24,6 +23,9 @@ def register_for_event(event_id):
         event = Event.query.get(event_id)
         if not event:
             return jsonify({"message": "Event not found"}), 404
+
+        if getattr(event, 'event_scope', 'INTRA') == 'INTRA' and user.college_id != event.college_id:
+            return jsonify({"message": "This event is only open to students of the host college"}), 403
 
         from utils.event_utils import update_event_status_logic
         update_event_status_logic(event)
@@ -102,13 +104,10 @@ def register_for_event(event_id):
 
     except Exception as e:
         db.session.rollback()
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"CRITICAL REGISTRATION ERROR: {error_trace}")
+        logger.error("registration_error", error=str(e), event_id=event_id)
         return jsonify({
             "message": "Registration failed due to server error",
-            "error": "An internal server error occurred",
-            "debug_trace": error_trace
+            "error": "An internal server error occurred"
         }), 500
 
 @registration_bp.route("/student/events/<int:event_id>/submit-payment", methods=["POST"])
@@ -118,6 +117,10 @@ def submit_payment(event_id):
     student_id = identity.get("userId") or identity.get("id") if isinstance(identity, dict) else identity
 
     event = Event.query.get_or_404(event_id)
+
+    user = request.user
+    if getattr(event, 'event_scope', 'INTRA') == 'INTRA' and user.college_id != event.college_id:
+        return jsonify({"message": "This event is only open to students of the host college"}), 403
 
     if event.registration_fee == 0:
         return jsonify({"message": "Free event — no payment needed"}), 400
@@ -136,25 +139,9 @@ def submit_payment(event_id):
     if not screenshot or not screenshot.filename:
         return jsonify({"message": "Payment screenshot is required"}), 400
 
-    # Validate file type
-    allowed = {"jpg", "jpeg", "png", "webp"}
-    ext = screenshot.filename.rsplit(".", 1)[-1].lower()
-    if ext not in allowed:
-        return jsonify({"message": "Only JPG, PNG, WEBP images allowed"}), 400
-
-    # Save screenshot
-    screenshot.seek(0, 2)
-    size = screenshot.tell()
-    screenshot.seek(0)
-    if size > 5 * 1024 * 1024:
-        return jsonify({"message": "Screenshot must be under 5MB"}), 400
-
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    folder = os.path.join("uploads", "payment_screenshots")
-    os.makedirs(folder, exist_ok=True)
-    filepath = os.path.join(folder, filename)
-    screenshot.save(filepath)
-    url = f"/uploads/payment_screenshots/{filename}"
+    url = save_file(screenshot, "payment_screenshots")
+    if not url:
+        return jsonify({"message": "Invalid image file. Upload a JPG, PNG, GIF, or WEBP under 5MB."}), 400
 
     reg = EventRegistration(
         event_id=event_id,
@@ -199,32 +186,40 @@ def get_my_registrations():
 
 # --- ADMIN RESET ROUTES ---
 
+def _can_manage_event(user, event):
+    if not user or not event:
+        return False
+    if user.role == "PLATFORM_ADMIN":
+        return True
+    if user.role == "COLLEGE_ADMIN":
+        return user.college_id is not None and event.college_id == user.college_id
+    if user.role == "CLUB_COORDINATOR":
+        return user.club_id is not None and event.club_id == user.club_id
+    return False
+
+
 @registration_bp.route("/registrations/<int:reg_id>", methods=["DELETE"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN")
 def delete_registration(reg_id):
-    # Only Admin or Coordinator of the club can delete
-    identity = get_jwt_identity()
-    user_role = identity.get("role")
-    
+    user = request.user
     reg = EventRegistration.query.get_or_404(reg_id)
-    
-    # Simple check: Only Coordinators or Platform/College Admins
-    if user_role not in ["CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN"]:
+
+    if not _can_manage_event(user, reg.event):
         return jsonify({"message": "Unauthorized"}), 403
-        
+
     db.session.delete(reg)
     db.session.commit()
     return jsonify({"message": "Registration deleted successfully"}), 200
 
 @registration_bp.route("/events/<int:event_id>/reset-all", methods=["DELETE"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN")
 def reset_all_registrations(event_id):
-    identity = get_jwt_identity()
-    user_role = identity.get("role")
-    
-    if user_role not in ["CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN"]:
+    user = request.user
+    event = Event.query.get_or_404(event_id)
+
+    if not _can_manage_event(user, event):
         return jsonify({"message": "Unauthorized"}), 403
-        
+
     EventRegistration.query.filter_by(event_id=event_id).delete()
     db.session.commit()
     return jsonify({"message": "All registrations reset successfully"}), 200

@@ -20,16 +20,7 @@ MAX_PHOTOS = 5
 
 
 def save_upload_file(file, folder):
-    if not file or not file.filename:
-        return None
-    ext = file.filename.rsplit('.', 1)[-1].lower()
-    if ext not in ALLOWED_PHOTO_EXTS:
-        return None
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    upload_folder = os.path.join('uploads', folder)
-    os.makedirs(upload_folder, exist_ok=True)
-    file.save(os.path.join(upload_folder, filename))
-    return f"/uploads/{folder}/{filename}"
+    return save_file(file, folder)
 
 def save_event_photo(file, folder='event_photos'):
     return save_upload_file(file, folder)
@@ -1404,7 +1395,10 @@ from middleware.auth_middleware import register_firebase_user, update_firebase_u
 def get_club_coordinators_admin(club_id):
     try:
         from models import ClubCoordinator, User, Club
-        club = Club.query.get_or_404(club_id)
+        _, college_id = get_current_college()
+        club = Club.query.filter_by(id=club_id, college_id=college_id).first()
+        if not club:
+            return jsonify({'error': 'Club not found or unauthorized'}), 403
         
         coordinators = []
         seen = set()
@@ -1446,7 +1440,10 @@ def get_club_coordinators_admin(club_id):
 def add_club_coordinator_admin(club_id):
     try:
         from models import ClubCoordinator, User, Club
-        club = Club.query.get_or_404(club_id)
+        _, college_id = get_current_college()
+        club = Club.query.filter_by(id=club_id, college_id=college_id).first()
+        if not club:
+            return jsonify({'error': 'Club not found or unauthorized'}), 403
         data = request.get_json()
         
         name = data.get("name")
@@ -1474,7 +1471,7 @@ def add_club_coordinator_admin(club_id):
             role='CLUB_COORDINATOR',
             college_id=club.college_id,
             club_id=club.id,
-            status='ACTIVE'
+            is_active=True
         )
         db.session.add(new_user)
         db.session.flush()
@@ -1509,10 +1506,14 @@ def add_club_coordinator_admin(club_id):
 def update_club_coordinator_admin(club_id, coord_id):
     try:
         from models import ClubCoordinator, User, Club
-        club = Club.query.get_or_404(club_id)
+        _, college_id = get_current_college()
+        club = Club.query.filter_by(id=club_id, college_id=college_id).first()
+        if not club:
+            return jsonify({'error': 'Club not found or unauthorized'}), 403
         user = User.query.get_or_404(coord_id)
-        
-        # Verify user belongs to this club...
+        cc_link = ClubCoordinator.query.filter_by(club_id=club.id, user_id=user.id).first()
+        if user.club_id != club.id and not cc_link:
+            return jsonify({'error': 'Coordinator does not belong to this club'}), 403
         
         data = request.get_json()
         name = data.get("name")
@@ -1561,11 +1562,14 @@ def update_club_coordinator_admin(club_id, coord_id):
 def delete_club_coordinator_admin(club_id, coord_id):
     try:
         from models import ClubCoordinator, User, Club
-        club = Club.query.get_or_404(club_id)
+        _, college_id = get_current_college()
+        club = Club.query.filter_by(id=club_id, college_id=college_id).first()
+        if not club:
+            return jsonify({'error': 'Club not found or unauthorized'}), 403
         user = User.query.get_or_404(coord_id)
-        
-        # Determine if it's primary
         cc = ClubCoordinator.query.filter_by(club_id=club.id, user_id=user.id).first()
+        if user.club_id != club.id and not cc:
+            return jsonify({'error': 'Coordinator does not belong to this club'}), 403
         if cc and cc.is_primary:
             return jsonify({"error": "Cannot delete primary coordinator. Change primary first."}), 400
         if club.coordinator_id == user.id:

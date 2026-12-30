@@ -1,3 +1,6 @@
+from dotenv import load_dotenv
+load_dotenv()  # Must be first — loads .env before config.py reads os.environ
+
 from flask import Flask, send_from_directory, jsonify
 from flask_cors import CORS
 from flask_limiter import Limiter
@@ -101,6 +104,15 @@ def run_migrations(app):
                     ('established_year', 'INTEGER'),
                     ('type', 'VARCHAR(100)'),
                     ('naac_grade', 'VARCHAR(10)'),
+                    # ── Verification & Accreditation fields ──────────────────
+                    ('state', 'VARCHAR(100)'),
+                    ('pin_code', 'VARCHAR(10)'),
+                    ('ugc_recognized', 'VARCHAR(30)'),
+                    ('aiu_member', 'VARCHAR(10)'),
+                    ('autonomous_status', 'VARCHAR(50)'),
+                    ('total_students', 'VARCHAR(30)'),
+                    ('admin_designation', 'VARCHAR(200)'),
+                    ('admin_phone', 'VARCHAR(30)'),
                 ]:
                     try:
                         conn.execute(text(
@@ -116,6 +128,11 @@ def run_migrations(app):
                     ('volunteer_badges', 'JSON'),
                     ('college_name_manual', 'VARCHAR(200)'),
                     ('google_auth', 'BOOLEAN DEFAULT FALSE'),
+                    ('roll_number', 'VARCHAR(100)'),
+                    ('department', 'VARCHAR(150)'),
+                    ('year_of_study', 'VARCHAR(50)'),
+                    ('semester', 'VARCHAR(50)'),
+                    ('phone', 'VARCHAR(30)'),
                 ]:
                     try:
                         conn.execute(text(
@@ -477,6 +494,7 @@ def create_app():
     from routes.student_coordinator import sc_bp
     from routes.feedback import feedback_bp
     from routes.telemetry import telemetry_bp
+    from middleware.auth_middleware import role_required
 
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(public_bp, url_prefix='/api/public')
@@ -503,8 +521,9 @@ def create_app():
             filename
         )
 
-    # Manual trigger (kept for backward compat / admin tooling)
+    # Manual trigger (PLATFORM_ADMIN only)
     @app.route("/api/admin/sync-event-statuses", methods=["POST"])
+    @role_required('PLATFORM_ADMIN')
     def sync_statuses():
         auto_update_event_statuses()
         return jsonify({"message": "Statuses synced"}), 200
@@ -521,6 +540,12 @@ def create_app():
             seed_platform_admin()
 
     # ── Start background scheduler ──────────────────────────────────────────
+    from werkzeug.exceptions import HTTPException
+
+    @app.errorhandler(HTTPException)
+    def handle_http_exception(e):
+        return jsonify({"error": e.description or e.name}), e.code
+
     @app.errorhandler(500)
     def handle_500(e):
         log_unhandled_exception(e)
@@ -528,6 +553,8 @@ def create_app():
 
     @app.errorhandler(Exception)
     def handle_exception(e):
+        if isinstance(e, HTTPException):
+            return jsonify({"error": e.description or e.name}), e.code
         log_unhandled_exception(e)
         return jsonify({"error": "An unexpected error occurred"}), 500
 
@@ -551,8 +578,6 @@ def create_notification(user_id, title, message, type_, link=None):
 def seed_platform_admin():
     from models import User, College
     PLATFORM_ADMIN_EMAIL = 'prathamkumarhr@gmail.com'
-    EIT_ADMIN_EMAIL      = 'eit@gmail.com'
-    EIT_COLLEGE_NAME     = 'Echelon Institute of Technology Faridabad'
 
     # ── 1. Ensure the one true platform admin exists ───────────────────────
     admin = User.query.filter_by(email=PLATFORM_ADMIN_EMAIL).first()
@@ -573,70 +598,16 @@ def seed_platform_admin():
             admin.college_id = None
             print(f'[Seed] Platform Admin role fixed: {PLATFORM_ADMIN_EMAIL}')
 
-    # ── 2. Demote any rogue PLATFORM_ADMINs (skip EIT admin) ──────────────
+    # ── 2. Demote any rogue PLATFORM_ADMINs ────────────────────────────────
     rogue = User.query.filter(
         User.role == 'PLATFORM_ADMIN',
         User.email != PLATFORM_ADMIN_EMAIL
     ).all()
     for u in rogue:
-        # If this is the EIT college admin, set it correctly instead of just demoting
-        if u.email == EIT_ADMIN_EMAIL:
-            u.role = 'COLLEGE_ADMIN'
-            print(f'[Seed] Fixed EIT admin role: {u.email} → COLLEGE_ADMIN')
-        else:
-            u.role = 'STUDENT'
-            print(f'[Seed] Demoted rogue PLATFORM_ADMIN → STUDENT: {u.email}')
-
-    # ── 3. Ensure Echelon Institute of Technology Faridabad exists ─────────
-    db.session.flush()
-    college = College.query.filter(College.name.ilike(EIT_COLLEGE_NAME)).first()
-    if not college:
-        college = College(
-            name=EIT_COLLEGE_NAME,
-            location='Faridabad, Haryana',
-            status='APPROVED',
-            is_verified=True
-        )
-        db.session.add(college)
-        db.session.flush()
-        print(f'[Seed] College created: {EIT_COLLEGE_NAME}')
-    else:
-        if college.status != 'APPROVED':
-            college.status = 'APPROVED'
-            college.is_verified = True
-            print(f'[Seed] College approved: {EIT_COLLEGE_NAME}')
-
-    # ── 4. Ensure eit@gmail.com is COLLEGE_ADMIN of EIT ───────────────────
-    eit_admin = User.query.filter_by(email=EIT_ADMIN_EMAIL).first()
-    if not eit_admin:
-        eit_admin = User(
-            name='EIT Admin',
-            email=EIT_ADMIN_EMAIL,
-            password_hash='FIREBASE_AUTH',
-            role='COLLEGE_ADMIN',
-            is_active=True,
-            college_id=college.id
-        )
-        db.session.add(eit_admin)
-        db.session.flush()
-        print(f'[Seed] EIT College Admin created: {EIT_ADMIN_EMAIL}')
-    else:
-        fixed = False
-        if eit_admin.role != 'COLLEGE_ADMIN':
-            eit_admin.role = 'COLLEGE_ADMIN'
-            fixed = True
-        if eit_admin.college_id != college.id:
-            eit_admin.college_id = college.id
-            fixed = True
-        if fixed:
-            print(f'[Seed] EIT College Admin role/college fixed: {EIT_ADMIN_EMAIL}')
-
-    # Ensure college has admin_id set
-    if college.admin_id != eit_admin.id:
-        college.admin_id = eit_admin.id
+        u.role = 'STUDENT'
+        print(f'[Seed] Demoted rogue PLATFORM_ADMIN → STUDENT: {u.email}')
 
     db.session.commit()
-
 
 
 

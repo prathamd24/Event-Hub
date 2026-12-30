@@ -36,12 +36,9 @@ def get_colleges():
         response_cache.set(cache_key, data, ttl_seconds=120)  # 2-minute TTL
         return jsonify(data)
     except Exception as e:
-        import traceback
-        traceback_str = traceback.format_exc()
-        print(f'COLLEGES ERROR: {e}\n{traceback_str}')
+        from utils.logging_utils import logger
+        logger.error("public_colleges_error", error=str(e))
         return jsonify({
-            'error': str(e),
-            'traceback': traceback_str,
             'message': 'Internal Server Error'
         }), 500
 
@@ -96,6 +93,7 @@ def get_club(club_id):
     for ev in raw_events:
         update_event_status_logic(ev)
     
+    viewer_college_id = get_viewer_college_id()
     events = Event.query.filter(
         Event.club_id == club_id,
         Event.status.in_(["UPCOMING", "ONGOING"])
@@ -106,17 +104,25 @@ def get_club(club_id):
         Event.status == "COMPLETED"
     ).order_by(Event.event_date.desc()).all()
 
+    def _visible_to_viewer(ev):
+        if ev.event_scope in ("INTER", None):
+            return True
+        return viewer_college_id is not None and ev.college_id == viewer_college_id
+
+    visible_events = [e for e in events if _visible_to_viewer(e)]
+    visible_past_events = [e for e in past_events if _visible_to_viewer(e)]
+
     coordinator = User.query.get(club.coordinator_id)
     return jsonify({
         **club.to_dict(),
-        'events': [e.to_dict() for e in events],
-        'past_events': [e.to_dict() for e in past_events],
+        'events': [e.to_dict() for e in visible_events],
+        'past_events': [e.to_dict() for e in visible_past_events],
         'coordinatorName': coordinator.name if coordinator else None,
         'coordinatorEmail': coordinator.email if coordinator else None,
         'collegeName': club.college.name if club.college else None,
         'collegeId': club.college_id,
         'memberCount': Registration.query.join(Event).filter(Event.club_id==club_id).distinct(Registration.user_id).count(),
-        'eventCount': len(events)
+        'eventCount': len(visible_events)
     }), 200
 
 @public_bp.route('/events', methods=['GET'])
@@ -152,6 +158,10 @@ def get_public_events():
 @public_bp.route('/events/<int:event_id>', methods=['GET'])
 def get_event(event_id):
     event = Event.query.get_or_404(event_id)
+    if event.event_scope == 'INTRA':
+        viewer_college_id = get_viewer_college_id()
+        if viewer_college_id is None or viewer_college_id != event.college_id:
+            return jsonify({'error': 'Event not found'}), 404
     update_event_status_logic(event)
     return jsonify(event.to_dict()), 200
 
@@ -175,12 +185,9 @@ def get_stats():
         response_cache.set("public_stats", data, ttl_seconds=120)  # 2-minute TTL
         return jsonify(data)
     except Exception as e:
-        import traceback
-        traceback_str = traceback.format_exc()
-        print(f'STATS ERROR: {e}\n{traceback_str}')
+        from utils.logging_utils import logger
+        logger.error("public_stats_error", error=str(e))
         return jsonify({
-            'error': str(e),
-            'traceback': traceback_str,
             'message': 'Internal Server Error'
         }), 500
 

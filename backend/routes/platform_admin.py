@@ -60,10 +60,9 @@ def get_stats():
             'eventsDistribution': events_distribution
         }), 200
     except Exception as e:
-        import traceback
-        error_msg = f">>> TRACE ERROR in get_stats: {str(e)}\n{traceback.format_exc()}"
-        print(error_msg)
-        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+        from utils.logging_utils import logger
+        logger.error("platform_admin_stats_error", error=str(e))
+        return jsonify({'error': 'Internal Server Error'}), 500
 
 
 @platform_admin_bp.route('/colleges', methods=['GET'])
@@ -85,10 +84,9 @@ def get_colleges():
         print(">>> TRACE: get_colleges SUCCESS")
         return jsonify(result), 200
     except Exception as e:
-        import traceback
-        error_msg = f">>> TRACE ERROR in get_colleges: {str(e)}\n{traceback.format_exc()}"
-        print(error_msg)
-        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+        from utils.logging_utils import logger
+        logger.error("platform_admin_colleges_error", error=str(e))
+        return jsonify({'error': 'Internal Server Error'}), 500
 
 
 
@@ -429,8 +427,7 @@ def nuke_test_data():
         College.query.delete()
         
         # Keep only the designated Platform Admin
-        # Keep designated Platform Admins
-        admin_emails = ['prathamkumarhr@gmail.com', 'eit@gmail.com']
+        admin_emails = [PLATFORM_ADMIN_EMAIL]
         User.query.filter(~User.email.in_(admin_emails)).delete(synchronize_session='fetch')
 
 

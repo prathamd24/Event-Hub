@@ -16,16 +16,8 @@ MAX_PHOTOS = 5
 
 
 def save_upload_file(file, folder):
-    if not file or not file.filename:
-        return None
-    ext = file.filename.rsplit('.', 1)[-1].lower()
-    if ext not in ALLOWED_PHOTO_EXTS:
-        return None
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    upload_folder = os.path.join('uploads', folder)
-    os.makedirs(upload_folder, exist_ok=True)
-    file.save(os.path.join(upload_folder, filename))
-    return f"/uploads/{folder}/{filename}"
+    from utils.file_upload import save_file as _save_file
+    return _save_file(file, folder)
 
 def save_photo(file, folder):
     return save_upload_file(file, folder)
@@ -45,7 +37,8 @@ def get_managed_club(user, club_id=None):
     if not club_id:
         club_id = request.args.get('club_id') or request.form.get('club_id')
         if not club_id and request.is_json:
-            club_id = request.get_json().get('club_id')
+            body = request.get_json(silent=True) or {}
+            club_id = body.get('club_id')
     
     if user.role == 'CLUB_COORDINATOR':
         # Default to user's assigned club
@@ -998,7 +991,7 @@ def reject_team_member(member_id):
 # --- ROLES & BROADCASTS ---
 
 @club_coordinator_bp.route("/roles/assign", methods=["POST"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def assign_club_role():
     try:
         identity = get_jwt_identity()
@@ -1134,7 +1127,7 @@ def assign_club_role():
         return jsonify({"message": "An internal server error occurred"}), 500
 
 @club_coordinator_bp.route("/roles/<int:role_id>", methods=["DELETE"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def remove_club_role(role_id):
     identity = get_jwt_identity()
     user = User.query.get(identity['id'] if isinstance(identity, dict) else identity)
@@ -1165,7 +1158,7 @@ def remove_club_role(role_id):
     return jsonify({"message":"Role removed"}), 200
 
 @club_coordinator_bp.route("/roles", methods=["GET"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def get_club_roles():
     try:
         identity = get_jwt_identity()
@@ -1184,7 +1177,7 @@ def get_club_roles():
         return jsonify({"roles": [], "error": "An internal server error occurred"}), 200
 
 @club_coordinator_bp.route("/broadcasts", methods=["GET"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def get_broadcasts():
     try:
         identity = get_jwt_identity()
@@ -1204,7 +1197,7 @@ def get_broadcasts():
         return jsonify({"broadcasts": [], "error": "An internal server error occurred"}), 200
 
 @club_coordinator_bp.route("/broadcast", methods=["POST"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def send_broadcast():
     identity = get_jwt_identity()
     identity_user = User.query.get(identity['id'] if isinstance(identity, dict) else identity)
@@ -1358,7 +1351,7 @@ def search_student():
         return jsonify({"message": "An internal server error occurred"}), 500
 
 @club_coordinator_bp.route("/members/add", methods=["POST"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def add_member_by_email():
     try:
         identity = get_jwt_identity()
@@ -1408,7 +1401,7 @@ def add_member_by_email():
         return jsonify({"message": "An internal server error occurred"}), 500
 
 @club_coordinator_bp.route("/members/<int:user_id>", methods=["DELETE"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def delete_member(user_id):
     identity = get_jwt_identity()
     me = User.query.get(identity['id'] if isinstance(identity, dict) else identity)
@@ -1420,6 +1413,10 @@ def delete_member(user_id):
     club_id = club.id
     me_id = me.id
     
+    roles = ClubRole.query.filter_by(user_id=user_id, club_id=club_id).all()
+    if not roles:
+        return jsonify({"message": "Member not found in this club"}), 404
+
     club = Club.query.get(club_id)
     
     # Send notification before deleting roles
@@ -1445,7 +1442,7 @@ def delete_member(user_id):
     return jsonify({"message": "Member removed from club"}), 200
 
 @club_coordinator_bp.route("/categories", methods=["GET"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def get_club_categories():
     try:
         identity = get_jwt_identity()
@@ -1468,7 +1465,7 @@ def get_club_categories():
         return jsonify({"categories": []}), 500
 
 @club_coordinator_bp.route("/categories", methods=["POST"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN")
 def save_club_category():
     try:
         identity = get_jwt_identity()
@@ -1507,7 +1504,7 @@ def save_club_category():
         }), 200  # return 200 with empty so modal doesn't crash
 
 @club_coordinator_bp.route('/fellow-coordinators', methods=['GET'])
-@jwt_required()
+@role_required('CLUB_COORDINATOR', 'COLLEGE_ADMIN')
 def get_fellow_coordinators():
     """
     Returns all staff (CLUB_COORDINATOR role) users assigned to the same club
