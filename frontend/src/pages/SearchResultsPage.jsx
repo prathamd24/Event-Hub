@@ -94,19 +94,30 @@ export default function SearchResultsPage() {
             setSearched(false);
             return;
         }
-        const fetch = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
             setLoading(true);
             try {
-                const res = await api.get(`/api/public/search?q=${encodeURIComponent(q)}`);
+                const res = await api.get(`/api/public/search?q=${encodeURIComponent(q)}`, {
+                    signal: controller.signal,
+                });
                 setResults(res.data);
                 setSearched(true);
             } catch (err) {
+                if (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
+                    return;
+                }
                 console.error('Search failed', err);
             } finally {
-                setLoading(false);
+                if (!controller.signal.aborted) {
+                    setLoading(false);
+                }
             }
+        }, 300);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
         };
-        fetch();
     }, [q]);
 
     const totalResults = (results.colleges?.length || 0) + (results.events?.length || 0) + (results.clubs?.length || 0);

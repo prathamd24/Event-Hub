@@ -1,11 +1,100 @@
-from flask import Blueprint, jsonify, request
-from models import College, Club, Event, User
+from flask import Blueprint, jsonify, request, make_response
+from models import College, Club, Event, User, EventRegistration, ClubRole
 from datetime import date
 from extensions import db
-from sqlalchemy import or_, and_
+from sqlalchemy import or_, and_, func
+from sqlalchemy.orm import joinedload
 from utils.event_utils import update_event_status_logic
+from utils.cache import response_cache
+from utils.pagination import parse_pagination, apply_pagination_headers
 
 public_bp = Blueprint('public', __name__)
+
+
+def _serialize_colleges(colleges):
+    """Batch-load counts for colleges to eliminate N+1 queries (4 queries total)."""
+    if not colleges:
+        return []
+    ids = [c.id for c in colleges]
+    club_counts = dict(
+        db.session.query(Club.college_id, func.count(Club.id))
+        .filter(Club.college_id.in_(ids)).group_by(Club.college_id).all()
+    )
+    event_counts = dict(
+        db.session.query(Event.college_id, func.count(Event.id))
+        .filter(Event.college_id.in_(ids)).group_by(Event.college_id).all()
+    )
+    upcoming_counts = dict(
+        db.session.query(Event.college_id, func.count(Event.id))
+        .filter(Event.college_id.in_(ids), Event.status == 'UPCOMING')
+        .group_by(Event.college_id).all()
+    )
+    student_counts = dict(
+        db.session.query(User.college_id, func.count(User.id))
+        .filter(User.college_id.in_(ids), User.role == 'STUDENT', User.is_active == True)
+        .group_by(User.college_id).all()
+    )
+    return [
+        c.to_dict(counts={
+            'clubs': club_counts.get(c.id, 0),
+            'events': event_counts.get(c.id, 0),
+            'upcoming': upcoming_counts.get(c.id, 0),
+            'students': student_counts.get(c.id, 0),
+        })
+        for c in colleges
+    ]
+
+
+def _serialize_clubs(clubs):
+    """Batch-load counts for clubs to eliminate N+1 queries."""
+    if not clubs:
+        return []
+    ids = [c.id for c in clubs]
+    member_counts = dict(
+        db.session.query(ClubRole.club_id, func.count(ClubRole.id))
+        .filter(ClubRole.club_id.in_(ids)).group_by(ClubRole.club_id).all()
+    )
+    event_counts = dict(
+        db.session.query(Event.club_id, func.count(Event.id))
+        .filter(Event.club_id.in_(ids)).group_by(Event.club_id).all()
+    )
+    reg_counts = dict(
+        db.session.query(Event.club_id, func.count(EventRegistration.id))
+        .join(Event, EventRegistration.event_id == Event.id)
+        .filter(Event.club_id.in_(ids)).group_by(Event.club_id).all()
+    )
+    return [
+        c.to_dict(counts={
+            'members': member_counts.get(c.id, 0),
+            'events': event_counts.get(c.id, 0),
+            'registrations': reg_counts.get(c.id, 0),
+        })
+        for c in clubs
+    ]
+
+
+def _serialize_events(events):
+    """Batch-load clubs, colleges, and registration counts to eliminate N+1 queries."""
+    if not events:
+        return []
+    event_ids = [e.id for e in events]
+    club_ids = list({e.club_id for e in events if e.club_id})
+    college_ids = list({e.college_id for e in events if e.college_id})
+    clubs_map = {c.id: c for c in Club.query.filter(Club.id.in_(club_ids)).all()} if club_ids else {}
+    colleges_map = {c.id: c for c in College.query.filter(College.id.in_(college_ids)).all()} if college_ids else {}
+    reg_counts = dict(
+        db.session.query(EventRegistration.event_id, func.count(EventRegistration.id))
+        .filter(EventRegistration.event_id.in_(event_ids), EventRegistration.status.in_(["PENDING", "VERIFIED"]))
+        .group_by(EventRegistration.event_id).all()
+    )
+    return [
+        e.to_dict(prefetched={
+            'club': clubs_map.get(e.club_id),
+            'college': colleges_map.get(e.college_id),
+            'registration_count': reg_counts.get(e.id, 0),
+        })
+        for e in events
+    ]
 
 def get_viewer_college_id():
     try:
@@ -19,19 +108,32 @@ def get_viewer_college_id():
 @public_bp.route('/colleges', methods=['GET'])
 def get_colleges():
     try:
-        limit = request.args.get('limit', type=int)
-        query = College.query.filter(College.status.ilike('APPROVED'))
-        if limit:
-            query = query.limit(limit)
-        colleges = query.all()
-        return jsonify([c.to_dict() for c in colleges])
+        page, per_page = parse_pagination(default_per_page=20, max_per_page=100)
+        q = (request.args.get('q') or '').strip()
+        cache_key = None if q else f"public_colleges_p{page}_l{per_page}"
+
+        if cache_key:
+            cached = response_cache.get(cache_key)
+            if cached is not None:
+                resp = make_response(jsonify(cached["data"]), 200)
+                return apply_pagination_headers(resp, cached["total"], page, per_page)
+
+        base_query = College.query.filter(College.status.ilike('APPROVED'))
+        if q:
+            pattern = f"%{q}%"
+            base_query = base_query.filter(or_(College.name.ilike(pattern), College.location.ilike(pattern)))
+        total = base_query.count()
+        colleges = base_query.order_by(College.id.asc()).offset((page - 1) * per_page).limit(per_page).all()
+        data = _serialize_colleges(colleges)
+
+        if cache_key:
+            response_cache.set(cache_key, {"data": data, "total": total}, ttl_seconds=120)
+        resp = make_response(jsonify(data), 200)
+        return apply_pagination_headers(resp, total, page, per_page)
     except Exception as e:
-        import traceback
-        traceback_str = traceback.format_exc()
-        print(f'COLLEGES ERROR: {e}\n{traceback_str}')
+        from utils.logging_utils import logger
+        logger.error("public_colleges_error", error=str(e))
         return jsonify({
-            'error': str(e),
-            'traceback': traceback_str,
             'message': 'Internal Server Error'
         }), 500
 
@@ -75,8 +177,12 @@ def get_college(college_id):
 
 @public_bp.route('/colleges/<int:college_id>/clubs', methods=['GET'])
 def get_college_clubs(college_id):
-    clubs = Club.query.filter_by(college_id=college_id, status='APPROVED').all()
-    return jsonify([c.to_dict() for c in clubs]), 200
+    page, per_page = parse_pagination(default_per_page=20, max_per_page=100)
+    base_query = Club.query.options(joinedload(Club.coordinator)).filter_by(college_id=college_id, status='APPROVED')
+    total = base_query.count()
+    clubs = base_query.order_by(Club.id.asc()).offset((page - 1) * per_page).limit(per_page).all()
+    resp = make_response(jsonify(_serialize_clubs(clubs)), 200)
+    return apply_pagination_headers(resp, total, page, per_page)
 
 @public_bp.route('/clubs/<int:club_id>', methods=['GET'])
 def get_club(club_id):
@@ -86,6 +192,7 @@ def get_club(club_id):
     for ev in raw_events:
         update_event_status_logic(ev)
     
+    viewer_college_id = get_viewer_college_id()
     events = Event.query.filter(
         Event.club_id == club_id,
         Event.status.in_(["UPCOMING", "ONGOING"])
@@ -96,39 +203,62 @@ def get_club(club_id):
         Event.status == "COMPLETED"
     ).order_by(Event.event_date.desc()).all()
 
+    def _visible_to_viewer(ev):
+        if ev.event_scope in ("INTER", None):
+            return True
+        return viewer_college_id is not None and ev.college_id == viewer_college_id
+
+    visible_events = [e for e in events if _visible_to_viewer(e)]
+    visible_past_events = [e for e in past_events if _visible_to_viewer(e)]
+
     coordinator = User.query.get(club.coordinator_id)
     return jsonify({
         **club.to_dict(),
-        'events': [e.to_dict() for e in events],
-        'past_events': [e.to_dict() for e in past_events],
+        'events': [e.to_dict() for e in visible_events],
+        'past_events': [e.to_dict() for e in visible_past_events],
         'coordinatorName': coordinator.name if coordinator else None,
         'coordinatorEmail': coordinator.email if coordinator else None,
         'collegeName': club.college.name if club.college else None,
         'collegeId': club.college_id,
         'memberCount': Registration.query.join(Event).filter(Event.club_id==club_id).distinct(Registration.user_id).count(),
-        'eventCount': len(events)
+        'eventCount': len(visible_events)
     }), 200
 
 @public_bp.route('/events', methods=['GET'])
 def get_public_events():
     try:
-        # Auto-update statuses on fetch
-        all_active = Event.query.filter(Event.status.in_(["UPCOMING", "ONGOING"])).all()
-        for ev in all_active:
-            update_event_status_logic(ev)
-            
-        from sqlalchemy import or_
-        events = Event.query.filter(
+        page, per_page = parse_pagination(default_per_page=20, max_per_page=100)
+        q = (request.args.get('q') or '').strip()
+        category = (request.args.get('category') or '').strip()
+        cache_key = None if (q or category) else f"public_events_p{page}_l{per_page}"
+        if cache_key:
+            cached = response_cache.get(cache_key)
+            if cached is not None:
+                resp = make_response(jsonify(cached["data"]), 200)
+                return apply_pagination_headers(resp, cached["total"], page, per_page)
+
+        base_query = Event.query.filter(
             Event.status.in_(["UPCOMING", "ONGOING"]),
             or_(
                 Event.event_scope == "INTER",
                 Event.event_scope == None
             )
-        ).order_by(Event.event_date.asc()).all()
+        )
+        if category:
+            base_query = base_query.filter(Event.category == category)
+        if q:
+            pattern = f"%{q}%"
+            base_query = base_query.filter(
+                or_(Event.title.ilike(pattern), Event.venue.ilike(pattern), Event.description.ilike(pattern))
+            )
+        total = base_query.count()
+        events = base_query.order_by(Event.event_date.asc()).offset((page - 1) * per_page).limit(per_page).all()
 
-        return jsonify({
-            "events": [e.to_dict() for e in events]
-        }), 200
+        data = {"events": _serialize_events(events)}
+        if cache_key:
+            response_cache.set(cache_key, {"data": data, "total": total}, ttl_seconds=60)
+        resp = make_response(jsonify(data), 200)
+        return apply_pagination_headers(resp, total, page, per_page)
 
     except Exception as e:
         import traceback
@@ -138,29 +268,43 @@ def get_public_events():
 @public_bp.route('/events/<int:event_id>', methods=['GET'])
 def get_event(event_id):
     event = Event.query.get_or_404(event_id)
+    if event.event_scope == 'INTRA':
+        viewer_college_id = get_viewer_college_id()
+        if viewer_college_id is None or viewer_college_id != event.college_id:
+            return jsonify({'error': 'Event not found'}), 404
     update_event_status_logic(event)
     return jsonify(event.to_dict()), 200
+
+@public_bp.route('/flags', methods=['GET'])
+def get_flags():
+    """Return public boolean feature flags (all default to false)."""
+    from utils.feature_flags import get_public_flags
+    return jsonify(get_public_flags()), 200
+
 
 @public_bp.route('/stats', methods=['GET'])
 def get_stats():
     try:
+        cached = response_cache.get("public_stats")
+        if cached is not None:
+            return jsonify(cached), 200
+
         total_colleges = College.query.filter_by(status='APPROVED').count()
         total_clubs = Club.query.filter_by(status='APPROVED').count()
         total_events = Event.query.filter_by(status='UPCOMING').count()
         total_students = User.query.filter_by(role='STUDENT').count()
-        return jsonify({
+        data = {
             'totalColleges': total_colleges,
             'totalClubs': total_clubs,
             'totalEvents': total_events,
             'totalStudents': total_students
-        })
+        }
+        response_cache.set("public_stats", data, ttl_seconds=120)  # 2-minute TTL
+        return jsonify(data)
     except Exception as e:
-        import traceback
-        traceback_str = traceback.format_exc()
-        print(f'STATS ERROR: {e}\n{traceback_str}')
+        from utils.logging_utils import logger
+        logger.error("public_stats_error", error=str(e))
         return jsonify({
-            'error': str(e),
-            'traceback': traceback_str,
             'message': 'Internal Server Error'
         }), 500
 

@@ -1,7 +1,16 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect, lazy, Suspense } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import ProtectedRoute from './components/ProtectedRoute';
+import ErrorBoundary from './components/ErrorBoundary';
+import LoadingSpinner from './components/LoadingSpinner';
+import { initGlobalErrorHandlers } from './services/errorReporter';
+import { lazyLoadWithRetry } from './utils/lazyWithRetry';
+import { getScrollAction, loadScrollPosition, saveScrollPosition } from './utils/scrollBehavior';
 import Navbar from './components/Navbar';
 import axios from 'axios';
+
+const lazyPage = (importer) => lazy(() => lazyLoadWithRetry(importer));
 
 // Global error logger for production debugging
 axios.interceptors.response.use(
@@ -18,66 +27,69 @@ axios.interceptors.response.use(
   }
 );
 
-// Public
+// Eagerly loaded landing page for fast initial paint
 import HomePage from './pages/HomePage';
-import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import RegisterCollegePage from './pages/RegisterCollegePage';
-import CollegeDetailPage from './pages/CollegeDetailPage';
-import ClubDetailPage from './pages/ClubDetailPage';
-import EventDetailPage from './pages/EventDetailPage';
-import SearchResultsPage from './pages/SearchResultsPage';
-import CollegesPage from './pages/CollegesPage';
-import EventsPage from './pages/EventsPage';
-import CollegeBlockedPage from './pages/CollegeBlockedPage';
-import SettingsPage from './pages/SettingsPage';
-import AdminLoginPage from './pages/AdminLoginPage';
-import NotificationsPage from './pages/NotificationsPage';
-import FeedbackPage from './pages/FeedbackPage';
-import PrivacyPolicy from './pages/public/PrivacyPolicy';
-import TermsOfService from './pages/public/TermsOfService';
+
+// Route-level code splitting for secondary, role, and admin pages
+const LoginPage = lazyPage(() => import('./pages/LoginPage'));
+const RegisterPage = lazyPage(() => import('./pages/RegisterPage'));
+const RegisterCollegePage = lazyPage(() => import('./pages/RegisterCollegePage'));
+const CollegeDetailPage = lazyPage(() => import('./pages/CollegeDetailPage'));
+const ClubDetailPage = lazyPage(() => import('./pages/ClubDetailPage'));
+const EventDetailPage = lazyPage(() => import('./pages/EventDetailPage'));
+const SearchResultsPage = lazyPage(() => import('./pages/SearchResultsPage'));
+const CollegesPage = lazyPage(() => import('./pages/CollegesPage'));
+const EventsPage = lazyPage(() => import('./pages/EventsPage'));
+const CollegeBlockedPage = lazyPage(() => import('./pages/CollegeBlockedPage'));
+const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
+const AdminLoginPage = lazyPage(() => import('./pages/AdminLoginPage'));
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage'));
+const FeedbackPage = lazyPage(() => import('./pages/FeedbackPage'));
+const PrivacyPolicy = lazyPage(() => import('./pages/public/PrivacyPolicy'));
+const TermsOfService = lazyPage(() => import('./pages/public/TermsOfService'));
 
 // Layouts
-import PlatformAdminLayout from './pages/platform-admin/Layout';
-import CollegeAdminLayout from './pages/college-panel/Layout';
-import ClubLayout from './pages/club/Layout';
-import StudentCoordinatorLayout from './pages/sc/Layout';
-import StudentLayout from './pages/student/Layout';
+const PlatformAdminLayout = lazyPage(() => import('./pages/platform-admin/Layout'));
+const CollegeAdminLayout = lazyPage(() => import('./pages/college-panel/Layout'));
+const ClubLayout = lazyPage(() => import('./pages/club/Layout'));
+const StudentCoordinatorLayout = lazyPage(() => import('./pages/sc/Layout'));
+const StudentLayout = lazyPage(() => import('./pages/student/Layout'));
 
 // Platform Admin
-import PlatformAdminDashboard from './pages/platform-admin/Dashboard';
-import PlatformAdminColleges from './pages/platform-admin/Colleges';
-import PlatformAdminUsers from './pages/platform-admin/Users';
+const PlatformAdminDashboard = lazyPage(() => import('./pages/platform-admin/Dashboard'));
+const PlatformAdminColleges = lazyPage(() => import('./pages/platform-admin/Colleges'));
+const PlatformAdminUsers = lazyPage(() => import('./pages/platform-admin/Users'));
 
 // College Admin
-import CollegeAdminDashboard from './pages/college-panel/Dashboard';
-import CollegeAdminClubs from './pages/college-panel/Clubs';
-import CollegeAdminClubDetail from './pages/college-panel/ClubDetail';
-import CollegeAdminEvents from './pages/college-panel/Events';
-import CollegeProfile from './pages/college-panel/Profile';
-import CollegeAdminRegistrations from './pages/college-panel/Registrations';
+const CollegeAdminDashboard = lazyPage(() => import('./pages/college-panel/Dashboard'));
+const CollegeAdminClubs = lazyPage(() => import('./pages/college-panel/Clubs'));
+const CollegeAdminClubDetail = lazyPage(() => import('./pages/college-panel/ClubDetail'));
+const CollegeAdminEvents = lazyPage(() => import('./pages/college-panel/Events'));
+const CollegeProfile = lazyPage(() => import('./pages/college-panel/Profile'));
+const CollegeAdminRegistrations = lazyPage(() => import('./pages/college-panel/Registrations'));
 
 // Club Coordinator
-import ClubDashboard from './pages/club/Dashboard';
-import ClubEvents from './pages/club/Events';
-import ClubMembers from './pages/club/Members';
-import ClubRegistrations from './pages/club/Registrations';
+const ClubDashboard = lazyPage(() => import('./pages/club/Dashboard'));
+const ClubEvents = lazyPage(() => import('./pages/club/Events'));
+const ClubRegistrations = lazyPage(() => import('./pages/club/Registrations'));
 
 // Student Coordinator
-import StudentCoordinatorDashboard from './pages/sc/Dashboard';
-import StudentCoordinatorEvents from './pages/sc/Events';
-import ManageEvent from './pages/sc/ManageEvent';
+const StudentCoordinatorDashboard = lazyPage(() => import('./pages/sc/Dashboard'));
+const StudentCoordinatorEvents = lazyPage(() => import('./pages/sc/Events'));
+const ManageEvent = lazyPage(() => import('./pages/sc/ManageEvent'));
 
 // Student
-import StudentEvents from './pages/student/Events';
-import StudentProfile from './pages/student/Profile';
-import StudentMyEvents from './pages/student/MyEvents';
-import MyTeams from './pages/student/MyTeams';
-import Invites from './pages/student/Invites';
+const StudentEvents = lazyPage(() => import('./pages/student/Events'));
+const StudentProfile = lazyPage(() => import('./pages/student/Profile'));
+const StudentMyEvents = lazyPage(() => import('./pages/student/MyEvents'));
+const MyTeams = lazyPage(() => import('./pages/student/MyTeams'));
+const Invites = lazyPage(() => import('./pages/student/Invites'));
 
 import ToastContainer from './components/Toast';
 import PushNotificationPrompt from './components/PushNotificationPrompt';
 import CookieBanner from './components/CookieBanner';
+import IdleGuard from './components/IdleGuard';
+import DraftRestoreBanner from './components/DraftRestoreBanner';
 import { useTelemetry } from './hooks/useTelemetry';
 
 function TelemetryWatcher() {
@@ -85,15 +97,68 @@ function TelemetryWatcher() {
   return null;
 }
 
-function App() {
+function ScrollManager() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const scrollKey = location.key || location.pathname;
+
+  useEffect(() => {
+    const save = () => saveScrollPosition(scrollKey, window.scrollY);
+    window.addEventListener('scroll', save, { passive: true });
+    return () => {
+      save();
+      window.removeEventListener('scroll', save);
+    };
+  }, [scrollKey]);
+
+  useEffect(() => {
+    const savedY = loadScrollPosition(scrollKey);
+    const action = getScrollAction({ navigationType, savedY });
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: action.y, left: 0, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [scrollKey, navigationType]);
+
+  return null;
+}
+
+function PageTransitionWrapper({ children }) {
+  const { pathname } = useLocation();
   return (
+    <div key={pathname} className="page-transition">
+      {children}
+    </div>
+  );
+}
+
+function App() {
+  useEffect(() => {
+    initGlobalErrorHandlers();
+    if (import.meta.env.VITE_APP_ENV === 'staging') {
+      let meta = document.querySelector('meta[name="robots"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'robots');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', 'noindex, nofollow');
+    }
+  }, []);
+
+  return (
+    <ErrorBoundary>
+    <MotionConfig reducedMotion="user">
     <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <div className="min-h-screen flex flex-col bg-[#0f172a]">
         <TelemetryWatcher />
+        <ScrollManager />
         <Navbar />
 
 
 
+        <PageTransitionWrapper>
+        <Suspense fallback={<LoadingSpinner />}>
         <Routes>
           {/* ── FULL-BLEED PAGES (no container wrapper, just navbar offset) ── */}
           <Route path="/login" element={<LoginPage />} />
@@ -169,12 +234,18 @@ function App() {
             </main>
           } />
         </Routes>
+        </Suspense>
+        </PageTransitionWrapper>
 
         <PushNotificationPrompt />
         <ToastContainer />
+        <IdleGuard />
+        <DraftRestoreBanner />
         <CookieBanner />
       </div>
     </Router>
+    </MotionConfig>
+    </ErrorBoundary>
   );
 }
 

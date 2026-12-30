@@ -6,6 +6,79 @@ from datetime import datetime, timedelta
 from sqlalchemy import text, func
 import os
 import json
+import re
+from utils.logging_utils import logger
+
+ALLOWED_TELEMETRY_TABLES = {
+    'colleges',
+    'clubs',
+    'events',
+    'event_registrations',
+    'team_registrations',
+    'platform_events',
+    'feedback',
+}
+
+_BANNED_SQL_KEYWORDS = re.compile(
+    r'\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|GRANT|REVOKE|'
+    r'EXEC|EXECUTE|PRAGMA|ATTACH|DETACH|COPY|CALL|DO|SET|SHOW|EXPLAIN|'
+    r'INTO|UNION|PG_SLEEP|PG_READ_FILE|PG_LS_DIR|PG_SHADOW|PG_CATALOG|'
+    r'INFORMATION_SCHEMA|SQLITE_MASTER|LOAD_EXTENSION)\b',
+    re.IGNORECASE,
+)
+
+_SENSITIVE_IDENTIFIERS = re.compile(
+    r'\b(password_hash|firebase_uid|ip_address|payment_ref|payment_screenshot|'
+    r'payment_screenshot_url|leader_payment_ref|leader_payment_screenshot|'
+    r'admin_phone|phone|email|contact_email|upi_id|code|otps|users)\b',
+    re.IGNORECASE,
+)
+
+_TABLE_REF_RE = re.compile(r'\b(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_\.]*)', re.IGNORECASE)
+
+
+def validate_readonly_select(sql: str) -> tuple[bool, str, str]:
+    """
+    Strictly validate an AI-generated SQL query before execution.
+    Returns (is_safe, sanitized_sql_or_empty, reason_if_blocked).
+    """
+    if not sql or not isinstance(sql, str):
+        return False, "", "Empty SQL query."
+
+    # Reject SQL comments (common bypass vector)
+    if "--" in sql or "/*" in sql or "*/" in sql:
+        return False, "", "SQL comments are not allowed."
+
+    cleaned = sql.strip()
+    # Allow at most a single trailing semicolon
+    if cleaned.endswith(";"):
+        cleaned = cleaned[:-1].strip()
+    if ";" in cleaned:
+        return False, "", "Multiple SQL statements are not allowed."
+
+    # Strip string literals before keyword/table inspection
+    no_strings = re.sub(r"'(?:''|[^'])*'", "''", cleaned)
+
+    if not re.match(r'^SELECT\b', no_strings, re.IGNORECASE):
+        return False, "", "Only single SELECT queries are allowed."
+
+    if _BANNED_SQL_KEYWORDS.search(no_strings):
+        return False, "", "Query contains a forbidden SQL keyword."
+
+    if _SENSITIVE_IDENTIFIERS.search(no_strings):
+        return False, "", "Query references restricted tables or sensitive fields."
+
+    tables = [t.split(".")[-1].lower() for t in _TABLE_REF_RE.findall(no_strings)]
+    if not tables:
+        return False, "", "Query must reference an allowlisted table."
+
+    for tbl in tables:
+        if tbl not in ALLOWED_TELEMETRY_TABLES:
+            return False, "", f"Table '{tbl}' is not allowed."
+
+    # Wrap query to guarantee a hard 100-row ceiling
+    safe_sql = f"SELECT * FROM ({cleaned}) AS _eh_ask_result LIMIT 100"
+    return True, safe_sql, ""
 
 telemetry_bp = Blueprint('telemetry', __name__)
 
@@ -34,6 +107,10 @@ def ingest_event():
     Open to all (guests + logged-in users) so we can track everyone.
     Silently succeeds even on bad data.
     """
+    from utils.rate_limit import check_rate_limit
+    limit_resp = check_rate_limit("60/minute", scope="telemetry_ingest")
+    if limit_resp:
+        return limit_resp
     try:
         data = request.get_json(silent=True) or {}
         event_type  = str(data.get('event_type', 'UNKNOWN'))[:100]
@@ -59,6 +136,32 @@ def ingest_event():
         pass
 
     return jsonify({'ok': True}), 201
+
+
+@telemetry_bp.route('/client-error', methods=['POST'])
+def report_client_error():
+    """Accept non-personal browser crash reports and emit structured JSON logs."""
+    from utils.rate_limit import check_rate_limit
+    limit_resp = check_rate_limit("20/minute", scope="client_error")
+    if limit_resp:
+        return limit_resp
+
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", "Unknown client error"))[:1000]
+    stack = str(data.get("stack", ""))[:2000]
+    source = str(data.get("source", "browser"))[:64]
+    route = str(data.get("route", ""))[:200]
+    version = str(data.get("version", "unknown"))[:64]
+
+    logger.error(
+        "client_crash_report",
+        source=source,
+        route=route,
+        app_version=version,
+        error_message=message,
+        stack_preview=stack,
+    )
+    return jsonify({"ok": True}), 202
 
 
 # ─── GET /live-feed — PLATFORM_ADMIN only ───────────────────────────────────
@@ -151,13 +254,12 @@ def get_stats():
             'topColleges':   top_colleges,
         }), 200
     except Exception as e:
-        import traceback
-        traceback.print_exc()
+        logger.error("telemetry_stats_error", error=str(e))
         return jsonify({
             'totalToday': 0, 'total7d': 0, 'uniqueUsers7d': 0,
             'eventsByType': [], 'eventsByDay': [], 'topPages': [], 'topColleges': [],
-            'error': str(e)
-        }), 200
+            'error': 'Internal Server Error'
+        }), 500
 
 
 
@@ -166,9 +268,13 @@ def get_stats():
 @role_required('PLATFORM_ADMIN')
 def ask_ai():
     """
-    Convert a plain-English question into a safe SQLite SELECT query using
-    Google Gemini, execute it, and return the results.
+    Convert a plain-English question into a safe PostgreSQL SELECT query using
+    Google Gemini, execute it inside a read-only transaction, and return results.
     """
+    from utils.rate_limit import check_rate_limit
+    limit_resp = check_rate_limit("10/minute", scope="telemetry_ask")
+    if limit_resp:
+        return limit_resp
     api_key = os.environ.get('GEMINI_API_KEY')
     if not api_key:
         return jsonify({'error': 'AI not configured — set GEMINI_API_KEY in environment.'}), 503
@@ -178,33 +284,31 @@ def ask_ai():
     if not question:
         return jsonify({'error': 'No question provided.'}), 400
 
-    # --- Build the AI prompt ---
+    # --- Build the AI prompt (PostgreSQL, allowlisted non-PII tables only) ---
     schema_info = """
-Database: SQLite — Event Hub platform
+Database: PostgreSQL — Event Hub platform (public analytics tables only)
 Tables:
-  users(id, name, email, role, college_id, club_id, is_active, created_at)
-    role values: STUDENT, COLLEGE_ADMIN, CLUB_COORDINATOR, PLATFORM_ADMIN
   colleges(id, name, location, status, is_verified, created_at)
     status values: PENDING, APPROVED, REJECTED, SUSPENDED
-  clubs(id, name, category, status, college_id, coordinator_id, created_at)
+  clubs(id, name, category, status, college_id, created_at)
   events(id, title, category, venue, status, college_id, club_id, event_date,
          current_registrations, max_participants, registration_fee, created_at)
     status values: UPCOMING, ONGOING, COMPLETED, CANCELLED
-  event_registrations(id, event_id, student_id, status, registered_at)
+  event_registrations(id, event_id, status, registered_at)
     status values: PENDING, VERIFIED, REJECTED
-  team_registrations(id, event_id, team_name, leader_id, status, created_at)
-  platform_events(id, event_type, entity_type, entity_id, user_id, college_id, extra_data, timestamp)
+  team_registrations(id, event_id, team_name, status, created_at)
+  platform_events(id, event_type, entity_type, entity_id, college_id, extra_data, timestamp)
     event_type examples: PAGE_VIEW, LOGIN, REGISTRATION, EVENT_VIEW, CLUB_VIEW, SEARCH, FEEDBACK_SUBMITTED
-  feedback(id, user_id, rating, comment, created_at)
+  feedback(id, rating, comment, created_at)
     rating: 1-5
 """
     system_prompt = (
-        "You are a SQLite expert. Convert the user's question into a safe SQLite SELECT query. "
-        "RULES: (1) Return ONLY the SQL query — no explanation, no markdown, no backticks. "
-        "(2) Never use DROP, DELETE, UPDATE, INSERT, ALTER, CREATE, or PRAGMA. "
-        "(3) Use strftime('%Y-%m-%d', column) for date formatting in SQLite. "
-        "(4) Limit results to 100 rows by default unless the question asks for more. "
-        "(5) Only use the tables listed in the schema. "
+        "You are a PostgreSQL expert. Convert the user's question into a single safe PostgreSQL SELECT query. "
+        "RULES: (1) Return ONLY the SQL query — no explanation, no markdown, no backticks, no comments. "
+        "(2) Only SELECT from the listed tables — never reference users, otps, emails, phones, passwords, or payment references. "
+        "(3) Never use UNION, subqueries modifying data, or any mutating/admin SQL keyword. "
+        "(4) Use TO_CHAR(column, 'YYYY-MM-DD') for date formatting. "
+        "(5) Limit results to at most 100 rows. "
         f"\n\nSchema:\n{schema_info}"
     )
 
@@ -215,7 +319,7 @@ Tables:
             model_name='gemini-1.5-flash',
             system_instruction=system_prompt
         )
-        response = model.generate_content(question)
+        response = model.generate_content(question, request_options={"timeout": 15})
         sql = response.text.strip()
         # Strip accidental markdown fences
         if sql.startswith('```'):
@@ -224,21 +328,25 @@ Tables:
                 sql = sql[3:]
             sql = sql.strip()
     except Exception as e:
-        print(f'[Internal Error] {e}')
-        return jsonify({'error': 'AI generation failed: An internal server error occurred'}), 500
+        logger.error("telemetry_ask_ai_error", error=str(e))
+        return jsonify({'error': 'AI query generation timed out or failed.'}), 504
 
-    # Safety check — block any mutating keywords
-    sql_upper = sql.upper()
-    for banned in ['DROP ', 'DELETE ', 'UPDATE ', 'INSERT ', 'ALTER ', 'CREATE ', 'PRAGMA']:
-        if banned in sql_upper:
-            return jsonify({'error': 'AI tried to generate a mutating query. Blocked for safety.', 'sql': sql}), 400
+    is_safe, safe_sql, reason = validate_readonly_select(sql)
+    if not is_safe:
+        logger.warning("telemetry_ask_blocked_sql", reason=reason)
+        return jsonify({'error': f'Blocked unsafe query: {reason}'}), 400
 
-    # Execute the query
+    # Execute inside a read-only transaction with a statement timeout (Postgres)
     try:
-        result = db.session.execute(text(sql))
-        rows = result.fetchall()
+        dialect = db.engine.dialect.name
+        if dialect == 'postgresql':
+            db.session.execute(text("SET LOCAL TRANSACTION READ ONLY"))
+            db.session.execute(text("SET LOCAL statement_timeout = '5000ms'"))
+        result = db.session.execute(text(safe_sql))
+        rows = result.fetchmany(100)
         columns = list(result.keys())
         data_out = [dict(zip(columns, row)) for row in rows]
+        db.session.rollback()
         return jsonify({
             'question': question,
             'sql':      sql,
@@ -247,5 +355,6 @@ Tables:
             'rowCount': len(data_out),
         }), 200
     except Exception as e:
-        print(f'[Internal Error] {e}')
-        return jsonify({'error': 'SQL execution failed: An internal server error occurred', 'sql': sql}), 400
+        db.session.rollback()
+        logger.error("telemetry_ask_sql_error", error=str(e))
+        return jsonify({'error': 'SQL execution failed.'}), 400

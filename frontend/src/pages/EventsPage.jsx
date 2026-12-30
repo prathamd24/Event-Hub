@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import EventCard from '../components/EventCard';
-import LoadingSpinner from '../components/LoadingSpinner';
+import { EventGridSkeleton } from '../components/Skeleton';
+import EmptyState from '../components/EmptyState';
 import RegisterEventModal from '../components/modals/RegisterEventModal';
 import TeamRegisterModal from '../components/modals/TeamRegisterModal';
 import Footer from '../components/Footer';
@@ -13,22 +15,46 @@ export default function EventsPage() {
     const [loading, setLoading] = useState(true);
     const [categories, setCategories] = useState(['Technical', 'Sports', 'Cultural', 'Literary', 'Management', 'Alumni']);
     const [search, setSearch] = useState('');
+    const debouncedSearch = useDebouncedValue(search, 300);
     const [category, setCategory] = useState('');
     const [myRegistrations, setMyRegistrations] = useState([]);
     const [selectedEvent, setSelectedEvent] = useState(null);
     const [showTeamModal, setShowTeamModal] = useState(false);
+    const [page, setPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
+    const [totalPublicCount, setTotalPublicCount] = useState(0);
+    const [loadingMore, setLoadingMore] = useState(false);
     const { user, loading: authLoading } = useAuth();
+
+    const loadPublicPage = async (nextPage = 1, append = false) => {
+        const params = new URLSearchParams({ page: String(nextPage), per_page: '20' });
+        if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+        if (category) params.set('category', category);
+        const res = await api.get(`/api/public/events?${params.toString()}`);
+        const pageItems = Array.isArray(res.data) ? res.data : (res.data.events || []);
+        setPage(Number(res.headers['x-page'] || nextPage));
+        setTotalPages(Number(res.headers['x-total-pages'] || 1));
+        setTotalPublicCount(Number(res.headers['x-total-count'] ?? pageItems.length));
+        return pageItems;
+    };
+
+    const handleLoadMore = async () => {
+        setLoadingMore(true);
+        try {
+            const more = await loadPublicPage(page + 1, true);
+            setEvents(prev => [...prev, ...more.filter(e => !prev.some(p => p.id === e.id))]);
+        } catch (e) {
+            console.error('Load more events failed:', e);
+        } finally {
+            setLoadingMore(false);
+        }
+    };
 
     useEffect(() => {
         const fetchEvents = async () => {
             setLoading(true);
             try {
-                // Always start with public events
-                const { data } = await api.get("/api/public/events");
-                console.log("Events page raw response:", data);
-                const allEvents = Array.isArray(data)
-                    ? data
-                    : (data.events || []);
+                const allEvents = await loadPublicPage(1, false);
 
                 // If logged in as student, also get their college intra events
                 // Get student's registrations if logged in
@@ -115,12 +141,13 @@ export default function EventsPage() {
             const interval = setInterval(fetchEvents, 5 * 60 * 1000);
             return () => clearInterval(interval);
         }
-    }, [user, authLoading]);
+    }, [user, authLoading, debouncedSearch, category]);
 
     const filtered = events.filter(e => {
-        const matchSearch = e.title.toLowerCase().includes(search.toLowerCase()) ||
-            (e.venue || '').toLowerCase().includes(search.toLowerCase()) ||
-            (e.collegeName || '').toLowerCase().includes(search.toLowerCase());
+        const q = debouncedSearch.toLowerCase();
+        const matchSearch = e.title.toLowerCase().includes(q) ||
+            (e.venue || '').toLowerCase().includes(q) ||
+            (e.collegeName || '').toLowerCase().includes(q);
         const matchCategory = !category || e.category === category;
         return matchSearch && matchCategory;
     });
@@ -161,13 +188,25 @@ export default function EventsPage() {
                             />
                         </div>
                     </div>
+                    {page < totalPages && (
+                        <div className="mt-10 text-center">
+                            <button
+                                type="button"
+                                disabled={loadingMore}
+                                onClick={handleLoadMore}
+                                className="min-h-[44px] px-8 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold transition-colors"
+                            >
+                                {loadingMore ? 'Loading...' : `Load More Events (${filtered.length} of ${totalPublicCount})`}
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 {/* Scope / Category Chips under the search bar */}
-                <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 scrollbar-none" style={{scrollbarWidth:"none"}}>
+                <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 scrollbar-none mt-3" style={{scrollbarWidth:"none"}}>
                     <button 
                         onClick={() => setCategory('')} 
-                        className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[40px] whitespace-nowrap ${!category ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
+                        className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[44px] whitespace-nowrap ${!category ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
                     >
                         <span>All Categories</span>
                     </button>
@@ -175,7 +214,7 @@ export default function EventsPage() {
                         <button 
                             key={c}
                             onClick={() => setCategory(c)} 
-                            className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[40px] whitespace-nowrap ${category === c ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
+                            className={`flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium transition-all min-h-[44px] whitespace-nowrap ${category === c ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/25" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
                         >
                             <span>{c}</span>
                         </button>
@@ -184,7 +223,7 @@ export default function EventsPage() {
             </div>
 
             {loading ? (
-                <LoadingSpinner />
+                <EventGridSkeleton count={6} />
             ) : filtered.length > 0 ? (
                 <div className="relative">
                     <p className="text-indigo-300/80 font-bold uppercase tracking-widest text-sm mb-6 flex items-center gap-2">
@@ -213,15 +252,28 @@ export default function EventsPage() {
                             );
                         })}
                     </div>
+                    {page < totalPages && (
+                        <div className="mt-10 text-center">
+                            <button
+                                type="button"
+                                disabled={loadingMore}
+                                onClick={handleLoadMore}
+                                className="min-h-[44px] px-8 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold transition-colors"
+                            >
+                                {loadingMore ? 'Loading...' : `Load More Events (${filtered.length} of ${totalPublicCount})`}
+                            </button>
+                        </div>
+                    )}
                 </div>
             ) : (
-                <div className="text-center py-20 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-md max-w-2xl mx-auto shadow-2xl">
-                    <div className="text-6xl mb-6 opacity-80">🔭</div>
-                    <h3 className="text-2xl font-display font-bold text-white mb-3">No events found</h3>
-                    <p className="text-slate-400 font-body text-lg">{search || category ? 'No events match your current filters.' : 'No upcoming events yet.'}</p>
-                    
-
-                </div>
+                <EmptyState
+                    icon="🔭"
+                    title="No events found"
+                    description={search || category ? 'No events match your current filters.' : 'Upcoming campus events will appear here.'}
+                    actionLabel={search || category ? 'Clear Filters' : 'Browse Colleges'}
+                    onAction={search || category ? () => { setSearch(''); setCategory(''); } : undefined}
+                    actionTo={search || category ? undefined : '/colleges'}
+                />
             )}
             
             {/* Premium Footer */}

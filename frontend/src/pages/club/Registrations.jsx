@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import api from '../../services/api';
 import { toast } from '../../components/Toast';
 import { exportToExcel } from '../../utils/exportToExcel';
-import { BACKEND_URL } from '../../config';
+import { fetchPrivatePaymentProof } from '../../utils/media';
 
 export default function ClubRegistrations() {
     const { clubId } = useParams();
@@ -15,6 +15,22 @@ export default function ClubRegistrations() {
     const [statusFilter, setStatusFilter] = useState('ALL');
     const [selectedScreenshot, setSelectedScreenshot] = useState(null);
     const [expandedTeamId, setExpandedTeamId] = useState(null);
+
+    const openProof = async (endpointPath) => {
+        try {
+            const url = await fetchPrivatePaymentProof(endpointPath);
+            setSelectedScreenshot(url);
+        } catch {
+            toast('Could not load payment proof', 'error');
+        }
+    };
+
+    const closeProof = () => {
+        if (selectedScreenshot && selectedScreenshot.startsWith('blob:')) {
+            URL.revokeObjectURL(selectedScreenshot);
+        }
+        setSelectedScreenshot(null);
+    };
 
     const fetchData = useCallback(async () => {
         setLoading(true);
@@ -199,11 +215,11 @@ export default function ClubRegistrations() {
                     )}
                     
                     {!isVerified && isAwaiting && (
-                        <div className="flex gap-1 ml-2">
-                            <button onClick={() => onVerify(id)} className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center hover:bg-emerald-500/30 transition-all" title="Confirm">
+                        <div className="flex gap-2 ml-2">
+                            <button type="button" onClick={() => onVerify(id)} className="min-w-[44px] min-h-[44px] rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center hover:bg-emerald-500/30 transition-all text-base font-bold" title="Confirm" aria-label={`Confirm payment for ${name || 'participant'}`}>
                                 ✓
                             </button>
-                            <button onClick={() => onReject(id)} className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center hover:bg-rose-500/30 transition-all" title="Reject">
+                            <button type="button" onClick={() => onReject(id)} className="min-w-[44px] min-h-[44px] rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center hover:bg-rose-500/30 transition-all text-base font-bold" title="Reject" aria-label={`Reject payment for ${name || 'participant'}`}>
                                 ✕
                             </button>
                         </div>
@@ -224,12 +240,12 @@ export default function ClubRegistrations() {
                     <p className="text-slate-400 text-sm mt-1">All event registrations for your club.</p>
                 </div>
                 <div className="flex items-center gap-3">
-                    <button onClick={handleExport} disabled={loading}
-                        className="px-5 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/20 text-sm font-bold transition-all disabled:opacity-50 flex items-center gap-2">
+                    <button type="button" onClick={handleExport} disabled={loading}
+                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/20 text-sm font-bold transition-all disabled:opacity-50 flex items-center gap-2">
                         📊 Export Excel
                     </button>
-                    <button onClick={fetchData} disabled={loading}
-                        className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-sm font-bold transition-all disabled:opacity-50 flex items-center gap-2">
+                    <button type="button" onClick={fetchData} disabled={loading}
+                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-sm font-bold transition-all disabled:opacity-50 flex items-center gap-2">
                         {loading ? '⏳...' : '🔄 Refresh'}
                     </button>
                 </div>
@@ -275,8 +291,8 @@ export default function ClubRegistrations() {
             {/* Sub-tabs */}
             <div className="flex gap-1 p-1 bg-slate-800/50 rounded-2xl border border-slate-700/50 w-fit relative z-10">
                 {[{ id: 'individual', label: 'Individual', icon: '👤' }, { id: 'team', label: 'Teams', icon: '👥' }].map(t => (
-                    <button key={t.id} onClick={() => setRegSubTab(t.id)}
-                        className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition-all ${regSubTab === t.id ? 'bg-purple-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}>
+                    <button type="button" key={t.id} onClick={() => setRegSubTab(t.id)}
+                        className={`min-h-[44px] flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition-all ${regSubTab === t.id ? 'bg-purple-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}>
                         <span>{t.icon}</span><span>{t.label}</span>
                     </button>
                 ))}
@@ -303,17 +319,17 @@ export default function ClubRegistrations() {
                                 <div className="flex flex-col items-start gap-1">
                                     {statusBadge(r.status || r.paymentStatus)}
                                     {r.paymentScreenshotUrl && (
-                                        <button onClick={() => setSelectedScreenshot(`${BACKEND_URL}${r.paymentScreenshotUrl}`)}
+                                        <button onClick={() => openProof(`/api/files/payment-proof/registration/${r.id}`)}
                                             className="text-indigo-400 text-[10px] underline hover:text-indigo-300">View Proof</button>
                                     )}
                                 </div>
                                 <div>
                                     {(r.status || r.paymentStatus) === 'PENDING' && (r.paymentRef || r.paymentScreenshotUrl) ? (
-                                        <div className="flex gap-1">
-                                            <button onClick={() => handleVerifyIndividual(r.id)} className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center hover:bg-emerald-500/30 transition-all" title="Verify">
+                                        <div className="flex gap-2">
+                                            <button type="button" onClick={() => handleVerifyIndividual(r.id)} className="min-w-[44px] min-h-[44px] rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center hover:bg-emerald-500/30 transition-all text-base font-bold" title="Verify" aria-label={`Verify payment for ${r.name || r.studentName || 'student'}`}>
                                                 ✓
                                             </button>
-                                            <button onClick={() => handleRejectIndividual(r.id)} className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center hover:bg-rose-500/30 transition-all" title="Reject">
+                                            <button type="button" onClick={() => handleRejectIndividual(r.id)} className="min-w-[44px] min-h-[44px] rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center hover:bg-rose-500/30 transition-all text-base font-bold" title="Reject" aria-label={`Reject payment for ${r.name || r.studentName || 'student'}`}>
                                                 ✕
                                             </button>
                                         </div>
@@ -363,7 +379,7 @@ export default function ClubRegistrations() {
                                             status: t.leaderPaymentStatus,
                                             paymentRef: t.leaderPaymentRef,
                                             paymentShot: t.leaderPaymentScreenshot,
-                                            onViewShot: (s) => setSelectedScreenshot(`${BACKEND_URL}${s}`),
+                                            onViewShot: () => openProof(`/api/files/payment-proof/team-leader/${t.id}`),
                                             onVerify: handleVerifyTeamLeader,
                                             onReject: handleRejectTeamLeader
                                         })}
@@ -375,7 +391,7 @@ export default function ClubRegistrations() {
                                             status: m.paymentStatus,
                                             paymentRef: m.paymentRef,
                                             paymentShot: m.paymentScreenshot,
-                                            onViewShot: (s) => setSelectedScreenshot(`${BACKEND_URL}${s}`),
+                                            onViewShot: () => openProof(`/api/files/payment-proof/team-member/${m.id}`),
                                             onVerify: handleVerifyTeamMember,
                                             onReject: handleRejectTeamMember
                                         }))}
@@ -389,7 +405,7 @@ export default function ClubRegistrations() {
 
             {/* Proof Modal */}
             {selectedScreenshot && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-8 bg-black/90 backdrop-blur-sm" onClick={() => setSelectedScreenshot(null)}>
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-8 bg-black/90 backdrop-blur-sm" onClick={closeProof}>
                     <img src={selectedScreenshot} className="max-w-full max-h-full object-contain rounded-2xl" alt="Proof" />
                 </div>
             )}

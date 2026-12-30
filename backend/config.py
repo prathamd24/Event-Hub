@@ -1,15 +1,58 @@
 import os
 
+
+def _require_env(key: str, dev_fallback: str | None = None) -> str:
+    """
+    Return the env var value.
+    - In production (FLASK_ENV != 'development'), a missing key is a hard crash.
+    - In development, a dev_fallback is allowed (with a loud warning).
+    """
+    value = os.environ.get(key)
+    if value:
+        return value
+    if os.environ.get('FLASK_ENV') == 'development' and dev_fallback is not None:
+        print(f"[CONFIG WARNING] {key} not set — using insecure dev fallback. DO NOT use in production.")
+        return dev_fallback
+    raise RuntimeError(
+        f"[CONFIG] Required environment variable '{key}' is not set. "
+        f"Set it in your .env file or environment before starting the server."
+    )
+
+
 class Config:
-    # Render's database URL starts with postgres://, but SQLAlchemy requires postgresql://
-    # We will handle that dynamically if needed, but for now we set the env var or fallback
-    db_url = os.environ.get('DATABASE_URL', 'postgresql://postgres:postgres123@localhost/college_event_hub')
-    if db_url.startswith("postgres://"):
-        db_url = db_url.replace("postgres://", "postgresql://", 1)
-        
-    SQLALCHEMY_DATABASE_URI = db_url
+    # ── Database ────────────────────────────────────────────────────────────
+    # Render's DATABASE_URL starts with postgres:// — SQLAlchemy requires postgresql://
+    _db_url = _require_env(
+        'DATABASE_URL',
+        dev_fallback='postgresql://postgres:postgres123@localhost/college_event_hub'
+    )
+    if _db_url.startswith("postgres://"):
+        _db_url = _db_url.replace("postgres://", "postgresql://", 1)
+
+    SQLALCHEMY_DATABASE_URI = _db_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY', 'college-event-hub-secret-2026')
+
+    # Timeouts & connection health (Postgres only; SQLite rejects Postgres options)
+    if _db_url.startswith("postgresql://"):
+        SQLALCHEMY_ENGINE_OPTIONS = {
+            "pool_pre_ping": True,
+            "pool_recycle": 300,
+            "connect_args": {
+                "connect_timeout": 10,
+                "options": "-c statement_timeout=10000",
+            },
+        }
+    else:
+        SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}
+
+    # ── Auth ────────────────────────────────────────────────────────────────
+    # NEVER leave this as a hardcoded string in production.
+    JWT_SECRET_KEY = _require_env(
+        'JWT_SECRET_KEY',
+        dev_fallback='dev-only-insecure-secret-do-not-deploy'
+    )
     JWT_ACCESS_TOKEN_EXPIRES = 86400  # 24 hours
+
+    # ── File Uploads ────────────────────────────────────────────────────────
     UPLOAD_FOLDER = 'uploads'
-    MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16MB
+    MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16 MB

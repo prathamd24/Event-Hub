@@ -1,16 +1,20 @@
-from flask import Flask, send_from_directory, jsonify
+from dotenv import load_dotenv
+load_dotenv()  # Must be first — loads .env before config.py reads os.environ
+
+from flask import Flask, send_from_directory, jsonify, request
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 import os
 
 from extensions import db, bcrypt
+from utils.logging_utils import logger, log_request_start, log_request_end, log_unhandled_exception
 
 # ── Rate Limiter (shared across blueprints) ─────────────────────────────────
 limiter = Limiter(
     key_func=get_remote_address,
     default_limits=[],          # no global limit; we add per-route limits
-    storage_uri="memory://",    # swap to redis:// in production
+    storage_uri=os.environ.get("RATELIMIT_STORAGE_URI", "memory://"),
 )
 
 
@@ -100,6 +104,15 @@ def run_migrations(app):
                     ('established_year', 'INTEGER'),
                     ('type', 'VARCHAR(100)'),
                     ('naac_grade', 'VARCHAR(10)'),
+                    # ── Verification & Accreditation fields ──────────────────
+                    ('state', 'VARCHAR(100)'),
+                    ('pin_code', 'VARCHAR(10)'),
+                    ('ugc_recognized', 'VARCHAR(30)'),
+                    ('aiu_member', 'VARCHAR(10)'),
+                    ('autonomous_status', 'VARCHAR(50)'),
+                    ('total_students', 'VARCHAR(30)'),
+                    ('admin_designation', 'VARCHAR(200)'),
+                    ('admin_phone', 'VARCHAR(30)'),
                 ]:
                     try:
                         conn.execute(text(
@@ -115,6 +128,11 @@ def run_migrations(app):
                     ('volunteer_badges', 'JSON'),
                     ('college_name_manual', 'VARCHAR(200)'),
                     ('google_auth', 'BOOLEAN DEFAULT FALSE'),
+                    ('roll_number', 'VARCHAR(100)'),
+                    ('department', 'VARCHAR(150)'),
+                    ('year_of_study', 'VARCHAR(50)'),
+                    ('semester', 'VARCHAR(50)'),
+                    ('phone', 'VARCHAR(30)'),
                 ]:
                     try:
                         conn.execute(text(
@@ -296,6 +314,9 @@ def auto_update_event_statuses(app=None):
 
         if changed:
             db.session.commit()
+            # Invalidate public events cache so next request gets fresh data
+            from utils.cache import response_cache
+            response_cache.invalidate_public_caches()
             print("[Scheduler] Event statuses updated")
     except Exception as e:
         db.session.rollback()
@@ -433,12 +454,90 @@ def start_scheduler(app):
 
 
 def create_app():
+    from werkzeug.middleware.proxy_fix import ProxyFix
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.config.from_object('config.Config')
 
     db.init_app(app)
     bcrypt.init_app(app)
     limiter.init_app(app)
+
+    # ── Structured request logging ──────────────────────────────────────────
+    app.before_request(log_request_start)
+    app.after_request(log_request_end)
+
+    # ── Invalidate public caches automatically after successful writes ──────
+    @app.after_request
+    def _invalidate_public_cache_on_write(response):
+        from flask import request as _req
+        if (
+            _req.method in ("POST", "PUT", "PATCH", "DELETE")
+            and 200 <= response.status_code < 400
+            and _req.path.startswith(("/api/platform-admin/", "/api/college-admin/", "/api/club/"))
+            and not _req.path.startswith("/api/platform-admin/metrics")
+        ):
+            from utils.cache import response_cache
+            response_cache.invalidate_public_caches()
+        return response
+
+    # ── Keep staging hidden from search engines ────────────────────────────
+    @app.after_request
+    def _staging_noindex(response):
+        if os.environ.get("APP_ENV", "").strip().lower() == "staging":
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return response
+
+    # ── Never cache private/authenticated API responses on CDNs ───────────
+    @app.after_request
+    def _prevent_private_api_caching(response):
+        from flask import request as _req
+        private_prefixes = (
+            "/api/auth/",
+            "/api/student/",
+            "/api/club/",
+            "/api/college-admin/",
+            "/api/platform-admin/",
+            "/api/sc/",
+            "/api/notifications",
+            "/api/files/payment-proof/",
+        )
+        if (
+            "Cache-Control" not in response.headers
+            and (_req.headers.get("Authorization") or _req.path.startswith(private_prefixes))
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    # ── Gzip compression fallback (if host didn't compress JSON/text) ──────
+    @app.after_request
+    def _gzip_compress(response):
+        import gzip as _gzip
+        from flask import request as _req
+        if (
+            response.direct_passthrough
+            or response.status_code < 200
+            or response.status_code >= 300
+            or "Content-Encoding" in response.headers
+            or "gzip" not in _req.headers.get("Accept-Encoding", "").lower()
+        ):
+            return response
+        ctype = response.content_type or ""
+        if not any(t in ctype for t in ("application/json", "text/", "javascript", "xml")):
+            return response
+        body = response.get_data()
+        if len(body) < 512:
+            return response
+        compressed = _gzip.compress(body, compresslevel=6)
+        if len(compressed) >= len(body):
+            return response
+        response.set_data(compressed)
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Length"] = str(len(compressed))
+        vary = response.headers.get("Vary", "")
+        if "accept-encoding" not in vary.lower():
+            response.headers["Vary"] = f"{vary}, Accept-Encoding".strip(", ")
+        return response
 
     # ── CORS — restrict to known origins only ──────────────────────────────
     allowed_origins = [
@@ -451,7 +550,8 @@ def create_app():
         app,
         resources={r"/*": {"origins": allowed_origins}},
         supports_credentials=True,
-        allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+        allow_headers=["Content-Type", "Authorization", "X-Requested-With", "X-Request-ID"],
+        expose_headers=["X-Total-Count", "X-Page", "X-Per-Page", "X-Total-Pages", "Retry-After", "X-Request-ID"],
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         max_age=600,
     )
@@ -462,13 +562,14 @@ def create_app():
     from routes.college_admin import college_admin_bp
     from routes.club_coordinator import club_coordinator_bp
     from routes.student import student_bp
-    from routes.otp import otp_bp
+    # routes.otp is kept for reference but disabled (Render Free blocks SMTP port 587; nothing calls /api/otp)
     from routes.notifications import notifications_bp
     from routes.registration import registration_bp
     from routes.team_registration import team_bp
     from routes.student_coordinator import sc_bp
     from routes.feedback import feedback_bp
     from routes.telemetry import telemetry_bp
+    from middleware.auth_middleware import role_required
 
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(public_bp, url_prefix='/api/public')
@@ -476,7 +577,7 @@ def create_app():
     app.register_blueprint(college_admin_bp, url_prefix='/api/college-admin')
     app.register_blueprint(club_coordinator_bp, url_prefix='/api/club')
     app.register_blueprint(student_bp, url_prefix='/api/student')
-    app.register_blueprint(otp_bp, url_prefix='/api/otp')
+    # app.register_blueprint(otp_bp, url_prefix='/api/otp')  # disabled: SMTP port 587 blocked on Render Free
     app.register_blueprint(notifications_bp, url_prefix='/api')
     app.register_blueprint(registration_bp, url_prefix='/api')
     app.register_blueprint(team_bp, url_prefix='/api')
@@ -486,17 +587,242 @@ def create_app():
 
     @app.route('/')
     def health_check():
-        return jsonify({"status": "ok", "message": "Event Hub API is running"}), 200
+        version = os.environ.get('APP_VERSION') or os.environ.get('RENDER_GIT_COMMIT', 'dev')[:12]
+        return jsonify({"status": "ok", "message": "Event Hub API is running", "version": version}), 200
+
+    @app.route('/health')
+    def health_deep():
+        """Readiness/health endpoint used by Render healthCheckPath."""
+        from sqlalchemy import text
+        try:
+            db.session.execute(text("SELECT 1"))
+            return jsonify({"status": "ok", "db": "ok"}), 200
+        except Exception as e:
+            db.session.rollback()
+            logger.error("health_check_db_failed", error=str(e))
+            return jsonify({"status": "degraded", "db": "error"}), 503
+
+    @app.route('/api/platform-admin/metrics', methods=['GET'])
+    @role_required('PLATFORM_ADMIN')
+    def get_metrics():
+        from utils.metrics import latency_tracker
+        return jsonify(latency_tracker.snapshot()), 200
 
     @app.route('/uploads/<path:filename>')
     def uploaded_file(filename):
-        return send_from_directory(
-            os.path.join(app.root_path, app.config['UPLOAD_FOLDER']),
-            filename
+        from flask import request as _req
+        # Payment screenshots are PRIVATE and must never be served publicly.
+        first_segment = filename.replace('\\', '/').lstrip('/').split('/', 1)[0].lower()
+        if first_segment in ('payment_screenshots', 'payments'):
+            return jsonify({"error": "Payment screenshots are private. Use the authenticated endpoint."}), 403
+        upload_root = os.path.join(app.root_path, app.config['UPLOAD_FOLDER'])
+        accept = _req.headers.get('Accept', '')
+        if (
+            'image/webp' in accept
+            and _req.args.get('original') != '1'
+            and filename.lower().endswith(('.png', '.jpg', '.jpeg'))
+        ):
+            webp_rel = filename.rsplit('.', 1)[0] + '.webp'
+            abs_root = os.path.abspath(upload_root)
+            abs_webp = os.path.abspath(os.path.join(abs_root, webp_rel))
+            if abs_webp.startswith(abs_root + os.sep) and os.path.isfile(abs_webp):
+                resp = send_from_directory(upload_root, webp_rel)
+                resp.headers['Vary'] = 'Accept'
+                return resp
+        return send_from_directory(upload_root, filename)
+
+    @app.route('/api/files/payment-proof/<string:folder>/<string:filename>', methods=['GET'])
+    def get_private_payment_proof(folder, filename):
+        """Serve private payment screenshots only to authorized users."""
+        from middleware.auth_middleware import verify_firebase_token, resolve_user
+        from models import EventRegistration, TeamRegistration, TeamMember
+        from werkzeug.utils import secure_filename
+        from flask import redirect
+
+        if folder not in ('payment_screenshots', 'payments'):
+            return jsonify({"error": "Not found"}), 404
+        safe_name = secure_filename(filename)
+        if not safe_name or safe_name != filename:
+            return jsonify({"error": "Invalid filename"}), 400
+
+        try:
+            decoded = verify_firebase_token()
+            user = resolve_user(decoded)
+        except Exception:
+            return jsonify({"error": "Authentication required"}), 401
+        if not user or not user.is_active:
+            return jsonify({"error": "Authentication required"}), 401
+
+        candidates = (
+            f"/api/files/payment-proof/{folder}/{safe_name}",
+            f"/uploads/{folder}/{safe_name}",
         )
 
-    # Manual trigger (kept for backward compat / admin tooling)
+        authorized = False
+        storage_ref = None
+
+        # Check individual event registration
+        reg = EventRegistration.query.filter(
+            EventRegistration.payment_screenshot_url.in_(candidates)
+        ).first()
+        if reg and reg.event:
+            storage_ref = reg.payment_screenshot_url
+            if (
+                user.role == 'PLATFORM_ADMIN'
+                or reg.student_id == user.id
+                or (user.role == 'COLLEGE_ADMIN' and reg.event.college_id == user.college_id)
+                or (user.role == 'CLUB_COORDINATOR' and reg.event.club_id == user.club_id)
+            ):
+                authorized = True
+
+        # Check team leader screenshot
+        if not storage_ref:
+            team = TeamRegistration.query.filter(
+                db.or_(
+                    TeamRegistration.leader_payment_screenshot.in_(candidates),
+                    TeamRegistration.payment_screenshot.in_(candidates),
+                )
+            ).first()
+            if team and team.event:
+                storage_ref = team.leader_payment_screenshot or team.payment_screenshot
+                is_team_member = any(m.user_id == user.id for m in team.members)
+                if (
+                    user.role == 'PLATFORM_ADMIN'
+                    or team.leader_id == user.id
+                    or is_team_member
+                    or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+                    or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+                ):
+                    authorized = True
+
+        # Check team member screenshot
+        if not storage_ref:
+            member = TeamMember.query.filter(
+                TeamMember.payment_screenshot.in_(candidates)
+            ).first()
+            if member and member.team and member.team.event:
+                team = member.team
+                storage_ref = member.payment_screenshot
+                if (
+                    user.role == 'PLATFORM_ADMIN'
+                    or member.user_id == user.id
+                    or team.leader_id == user.id
+                    or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+                    or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+                ):
+                    authorized = True
+
+        if not authorized:
+            return jsonify({"error": "Forbidden"}), 403
+
+        if storage_ref and storage_ref.startswith('private:'):
+            from utils.cloudinary_upload import get_signed_private_url
+            signed = get_signed_private_url(storage_ref, expires_seconds=300)
+            if not signed:
+                return jsonify({"error": "Could not sign file URL"}), 502
+            resp = redirect(signed, code=302)
+            resp.headers['Cache-Control'] = 'private, no-store'
+            return resp
+
+        upload_root = os.path.abspath(os.path.join(app.root_path, app.config['UPLOAD_FOLDER'], folder))
+        abs_target = os.path.abspath(os.path.join(upload_root, safe_name))
+        if not abs_target.startswith(upload_root + os.sep) or not os.path.isfile(abs_target):
+            return jsonify({"error": "File not found"}), 404
+        resp = send_from_directory(upload_root, safe_name)
+        resp.headers['Cache-Control'] = 'private, no-store'
+        return resp
+
+    def _serve_payment_ref(storage_ref):
+        """Serve either a private Cloudinary ref (signed redirect) or local private file."""
+        from flask import redirect
+        if not storage_ref:
+            return jsonify({"error": "No payment proof attached"}), 404
+        if storage_ref.startswith('private:'):
+            from utils.cloudinary_upload import get_signed_private_url
+            signed = get_signed_private_url(storage_ref, expires_seconds=300)
+            if not signed:
+                return jsonify({"error": "Could not sign file URL"}), 502
+            resp = redirect(signed, code=302)
+            resp.headers['Cache-Control'] = 'private, no-store'
+            return resp
+        if storage_ref.startswith('/api/files/payment-proof/'):
+            parts = storage_ref.removeprefix('/api/files/payment-proof/').split('/', 1)
+        elif storage_ref.startswith('/uploads/'):
+            parts = storage_ref.removeprefix('/uploads/').split('/', 1)
+        else:
+            return jsonify({"error": "Invalid storage reference"}), 400
+        if len(parts) != 2 or parts[0] not in ('payment_screenshots', 'payments'):
+            return jsonify({"error": "Invalid storage path"}), 400
+        folder, fname = parts
+        upload_root = os.path.abspath(os.path.join(app.root_path, app.config['UPLOAD_FOLDER'], folder))
+        abs_target = os.path.abspath(os.path.join(upload_root, fname))
+        if not abs_target.startswith(upload_root + os.sep) or not os.path.isfile(abs_target):
+            return jsonify({"error": "File not found"}), 404
+        resp = send_from_directory(upload_root, fname)
+        resp.headers['Cache-Control'] = 'private, no-store'
+        return resp
+
+    @app.route('/api/files/payment-proof/registration/<int:reg_id>', methods=['GET'])
+    @role_required('STUDENT', 'CLUB_COORDINATOR', 'COLLEGE_ADMIN', 'PLATFORM_ADMIN')
+    def get_registration_payment_proof(reg_id):
+        from models import EventRegistration
+        user = request.user
+        reg = EventRegistration.query.get_or_404(reg_id)
+        if not reg.event:
+            return jsonify({"error": "Not found"}), 404
+        allowed = (
+            user.role == 'PLATFORM_ADMIN'
+            or reg.student_id == user.id
+            or (user.role == 'COLLEGE_ADMIN' and reg.event.college_id == user.college_id)
+            or (user.role == 'CLUB_COORDINATOR' and reg.event.club_id == user.club_id)
+        )
+        if not allowed:
+            return jsonify({"error": "Forbidden"}), 403
+        return _serve_payment_ref(reg.payment_screenshot_url)
+
+    @app.route('/api/files/payment-proof/team-leader/<int:team_id>', methods=['GET'])
+    @role_required('STUDENT', 'CLUB_COORDINATOR', 'COLLEGE_ADMIN', 'PLATFORM_ADMIN')
+    def get_team_leader_payment_proof(team_id):
+        from models import TeamRegistration
+        user = request.user
+        team = TeamRegistration.query.get_or_404(team_id)
+        if not team.event:
+            return jsonify({"error": "Not found"}), 404
+        is_member = any(m.user_id == user.id for m in team.members)
+        allowed = (
+            user.role == 'PLATFORM_ADMIN'
+            or team.leader_id == user.id
+            or is_member
+            or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+            or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+        )
+        if not allowed:
+            return jsonify({"error": "Forbidden"}), 403
+        return _serve_payment_ref(team.leader_payment_screenshot or team.payment_screenshot)
+
+    @app.route('/api/files/payment-proof/team-member/<int:member_id>', methods=['GET'])
+    @role_required('STUDENT', 'CLUB_COORDINATOR', 'COLLEGE_ADMIN', 'PLATFORM_ADMIN')
+    def get_team_member_payment_proof(member_id):
+        from models import TeamMember
+        user = request.user
+        member = TeamMember.query.get_or_404(member_id)
+        team = member.team
+        if not team or not team.event:
+            return jsonify({"error": "Not found"}), 404
+        allowed = (
+            user.role == 'PLATFORM_ADMIN'
+            or member.user_id == user.id
+            or team.leader_id == user.id
+            or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+            or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+        )
+        if not allowed:
+            return jsonify({"error": "Forbidden"}), 403
+        return _serve_payment_ref(member.payment_screenshot)
+
+    # Manual trigger (PLATFORM_ADMIN only)
     @app.route("/api/admin/sync-event-statuses", methods=["POST"])
+    @role_required('PLATFORM_ADMIN')
     def sync_statuses():
         auto_update_event_statuses()
         return jsonify({"message": "Statuses synced"}), 200
@@ -513,23 +839,23 @@ def create_app():
             seed_platform_admin()
 
     # ── Start background scheduler ──────────────────────────────────────────
+    from werkzeug.exceptions import HTTPException
+
+    @app.errorhandler(HTTPException)
+    def handle_http_exception(e):
+        return jsonify({"error": e.description or e.name}), e.code
+
     @app.errorhandler(500)
     def handle_500(e):
-        import traceback
-        return jsonify({
-            "error": "Internal Server Error",
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        log_unhandled_exception(e)
+        return jsonify({"error": "Internal Server Error"}), 500
 
     @app.errorhandler(Exception)
     def handle_exception(e):
-        import traceback
-        return jsonify({
-            "error": "Unhandled Exception",
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        if isinstance(e, HTTPException):
+            return jsonify({"error": e.description or e.name}), e.code
+        log_unhandled_exception(e)
+        return jsonify({"error": "An unexpected error occurred"}), 500
 
     return app
 
@@ -551,8 +877,6 @@ def create_notification(user_id, title, message, type_, link=None):
 def seed_platform_admin():
     from models import User, College
     PLATFORM_ADMIN_EMAIL = 'prathamkumarhr@gmail.com'
-    EIT_ADMIN_EMAIL      = 'eit@gmail.com'
-    EIT_COLLEGE_NAME     = 'Echelon Institute of Technology Faridabad'
 
     # ── 1. Ensure the one true platform admin exists ───────────────────────
     admin = User.query.filter_by(email=PLATFORM_ADMIN_EMAIL).first()
@@ -573,70 +897,16 @@ def seed_platform_admin():
             admin.college_id = None
             print(f'[Seed] Platform Admin role fixed: {PLATFORM_ADMIN_EMAIL}')
 
-    # ── 2. Demote any rogue PLATFORM_ADMINs (skip EIT admin) ──────────────
+    # ── 2. Demote any rogue PLATFORM_ADMINs ────────────────────────────────
     rogue = User.query.filter(
         User.role == 'PLATFORM_ADMIN',
         User.email != PLATFORM_ADMIN_EMAIL
     ).all()
     for u in rogue:
-        # If this is the EIT college admin, set it correctly instead of just demoting
-        if u.email == EIT_ADMIN_EMAIL:
-            u.role = 'COLLEGE_ADMIN'
-            print(f'[Seed] Fixed EIT admin role: {u.email} → COLLEGE_ADMIN')
-        else:
-            u.role = 'STUDENT'
-            print(f'[Seed] Demoted rogue PLATFORM_ADMIN → STUDENT: {u.email}')
-
-    # ── 3. Ensure Echelon Institute of Technology Faridabad exists ─────────
-    db.session.flush()
-    college = College.query.filter(College.name.ilike(EIT_COLLEGE_NAME)).first()
-    if not college:
-        college = College(
-            name=EIT_COLLEGE_NAME,
-            location='Faridabad, Haryana',
-            status='APPROVED',
-            is_verified=True
-        )
-        db.session.add(college)
-        db.session.flush()
-        print(f'[Seed] College created: {EIT_COLLEGE_NAME}')
-    else:
-        if college.status != 'APPROVED':
-            college.status = 'APPROVED'
-            college.is_verified = True
-            print(f'[Seed] College approved: {EIT_COLLEGE_NAME}')
-
-    # ── 4. Ensure eit@gmail.com is COLLEGE_ADMIN of EIT ───────────────────
-    eit_admin = User.query.filter_by(email=EIT_ADMIN_EMAIL).first()
-    if not eit_admin:
-        eit_admin = User(
-            name='EIT Admin',
-            email=EIT_ADMIN_EMAIL,
-            password_hash='FIREBASE_AUTH',
-            role='COLLEGE_ADMIN',
-            is_active=True,
-            college_id=college.id
-        )
-        db.session.add(eit_admin)
-        db.session.flush()
-        print(f'[Seed] EIT College Admin created: {EIT_ADMIN_EMAIL}')
-    else:
-        fixed = False
-        if eit_admin.role != 'COLLEGE_ADMIN':
-            eit_admin.role = 'COLLEGE_ADMIN'
-            fixed = True
-        if eit_admin.college_id != college.id:
-            eit_admin.college_id = college.id
-            fixed = True
-        if fixed:
-            print(f'[Seed] EIT College Admin role/college fixed: {EIT_ADMIN_EMAIL}')
-
-    # Ensure college has admin_id set
-    if college.admin_id != eit_admin.id:
-        college.admin_id = eit_admin.id
+        u.role = 'STUDENT'
+        print(f'[Seed] Demoted rogue PLATFORM_ADMIN → STUDENT: {u.email}')
 
     db.session.commit()
-
 
 
 

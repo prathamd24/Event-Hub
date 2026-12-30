@@ -1,8 +1,9 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from '../firebase';
 import api from '../services/api';
-import { toast } from '../components/Toast';
+import { getSavedTheme, resolveInitialTheme, saveThemePreference } from '../utils/theme';
+import { COLLEGE_STATUS_POLL_MS, isCollegeStaffRole } from '../utils/collegeAccess';
 
 const AuthContext = createContext();
 
@@ -10,7 +11,7 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [scClub, setScClub] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
+    const [theme, setTheme] = useState(() => resolveInitialTheme());
 
     const checkSCStatus = async () => {
         try {
@@ -21,6 +22,26 @@ export const AuthProvider = ({ children }) => {
         }
     };
 
+    const refreshUserStatus = useCallback(async () => {
+        if (!auth.currentUser) return null;
+        if (sessionStorage.getItem('registration_in_progress') === 'true') return null;
+        try {
+            const res = await api.get('/api/auth/me');
+            const userData = res.data;
+            setUser(userData);
+            if (userData.role === 'STUDENT') await checkSCStatus();
+            else setScClub(null);
+            return userData;
+        } catch (error) {
+            if (error.response?.status === 404 || error.response?.status === 401) {
+                try { await signOut(auth); } catch (_) {}
+                setUser(null);
+                setScClub(null);
+            }
+            return null;
+        }
+    }, []);
+
     useEffect(() => {
         const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
             if (firebaseUser) {
@@ -30,31 +51,7 @@ export const AuthProvider = ({ children }) => {
                     setLoading(false);
                     return;
                 }
-                try {
-                    const res = await api.get('/api/auth/me');
-                    const userData = res.data;
-                    setUser(userData);
-                    if (userData.role === 'STUDENT') await checkSCStatus();
-                    else setScClub(null);
-                } catch (error) {
-                    console.error('[AuthContext] /api/auth/me failed:', error?.response?.status, error?.response?.data);
-
-                    if (error.response?.status === 403 && error.response.data?.blocked) {
-                        window.location.href = `/college-blocked?reason=${error.response.data.reason}&message=${encodeURIComponent(error.response.data.message)}`;
-                        return;
-                    }
-
-                    // User is in Firebase but NOT in our DB (unregistered or deleted).
-                    // MUST sign out of Firebase to prevent the popup from auto-resolving
-                    // with this stale session on next login attempt — the bypass loophole.
-                    if (error.response?.status === 404 || error.response?.status === 401) {
-                        console.log('[AuthContext] Unregistered Firebase user — clearing session.');
-                        try { await signOut(auth); } catch (_) {}
-                    }
-
-                    setUser(null);
-                    setScClub(null);
-                }
+                await refreshUserStatus();
             } else {
                 setUser(null);
                 setScClub(null);
@@ -62,14 +59,55 @@ export const AuthProvider = ({ children }) => {
             setLoading(false);
         });
         return () => unsubscribe();
-    }, []);
+    }, [refreshUserStatus]);
+
+    // Periodically re-check college status (every 20s and on tab focus) for CA / CC
+    // so approvals open the dashboard and rejections/suspensions lock it immediately.
+    useEffect(() => {
+        if (!user || !isCollegeStaffRole(user.role)) return undefined;
+
+        const checkNow = () => {
+            if (document.visibilityState === 'visible') {
+                refreshUserStatus();
+            }
+        };
+
+        const interval = setInterval(checkNow, COLLEGE_STATUS_POLL_MS);
+        window.addEventListener('focus', checkNow);
+        document.addEventListener('visibilitychange', checkNow);
+
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('focus', checkNow);
+            document.removeEventListener('visibilitychange', checkNow);
+        };
+    }, [user?.id, user?.role, refreshUserStatus]);
 
     useEffect(() => {
         document.documentElement.setAttribute('data-theme', theme);
-        localStorage.setItem('theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        document.documentElement.style.backgroundColor = theme === 'light' ? '#f8fafc' : '#0f172a';
     }, [theme]);
 
-    const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+        const mql = window.matchMedia('(prefers-color-scheme: light)');
+        const handleChange = (e) => {
+            if (!getSavedTheme()) {
+                setTheme(e.matches ? 'light' : 'dark');
+            }
+        };
+        mql.addEventListener?.('change', handleChange);
+        return () => mql.removeEventListener?.('change', handleChange);
+    }, []);
+
+    const toggleTheme = () => {
+        setTheme((prev) => {
+            const next = prev === 'dark' ? 'light' : 'dark';
+            saveThemePreference(next);
+            return next;
+        });
+    };
 
     const logout = async () => {
         await signOut(auth);
@@ -78,7 +116,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     return (
-        <AuthContext.Provider value={{ user, scClub, checkSCStatus, setUser, logout, loading, theme, toggleTheme }}>
+        <AuthContext.Provider value={{ user, scClub, checkSCStatus, refreshUserStatus, setUser, logout, loading, theme, toggleTheme }}>
             {children}
         </AuthContext.Provider>
     );

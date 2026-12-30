@@ -82,8 +82,12 @@ const EventCard = ({ event, onRegister, onCancel, isRegistered, showAll = false 
                     return photoSrc ? (
                         <img
                             src={photoSrc}
+                            loading="lazy"
+                            decoding="async"
+                            width="400"
+                            height="224"
                             className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 opacity-80 group-hover:opacity-100"
-                            alt="event cover"
+                            alt={event.title ? `${event.title} cover` : "event cover"}
                         />
                     ) : (
                         <div className="w-full h-full flex items-center justify-center text-white/5 text-8xl font-black select-none font-display">

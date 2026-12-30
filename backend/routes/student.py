@@ -140,6 +140,9 @@ def register_event():
 
         event = Event.query.get_or_404(event_id)
 
+        if getattr(event, 'event_scope', 'INTRA') == 'INTRA' and user.college_id != event.college_id:
+            return jsonify({"message": "This event is only open to students of the host college."}), 403
+
         # Check already registered
         existing = EventRegistration.query.filter_by(
             student_id=user_id, event_id=event_id
@@ -298,7 +301,7 @@ def get_profile():
 
 
 import os
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 
 @student_bp.route('/profile', methods=['PUT'])
 @role_required('STUDENT')
@@ -320,6 +323,17 @@ def update_profile():
     elif college_name_manual:
         user.college_id = None
         user.college_name_manual = college_name_manual
+    
+    if 'rollNumber' in data:
+        user.roll_number = data.get('rollNumber', '').strip() or None
+    if 'department' in data:
+        user.department = data.get('department', '').strip() or None
+    if 'yearOfStudy' in data:
+        user.year_of_study = data.get('yearOfStudy', '').strip() or None
+    if 'semester' in data:
+        user.semester = data.get('semester', '').strip() or None
+    if 'phone' in data:
+        user.phone = data.get('phone', '').strip() or None
     
     if 'profilePic' in request.files:
         url = save_file(request.files['profilePic'], 'logos')

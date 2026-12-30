@@ -60,10 +60,9 @@ def get_stats():
             'eventsDistribution': events_distribution
         }), 200
     except Exception as e:
-        import traceback
-        error_msg = f">>> TRACE ERROR in get_stats: {str(e)}\n{traceback.format_exc()}"
-        print(error_msg)
-        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+        from utils.logging_utils import logger
+        logger.error("platform_admin_stats_error", error=str(e))
+        return jsonify({'error': 'Internal Server Error'}), 500
 
 
 @platform_admin_bp.route('/colleges', methods=['GET'])
@@ -85,10 +84,9 @@ def get_colleges():
         print(">>> TRACE: get_colleges SUCCESS")
         return jsonify(result), 200
     except Exception as e:
-        import traceback
-        error_msg = f">>> TRACE ERROR in get_colleges: {str(e)}\n{traceback.format_exc()}"
-        print(error_msg)
-        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+        from utils.logging_utils import logger
+        logger.error("platform_admin_colleges_error", error=str(e))
+        return jsonify({'error': 'Internal Server Error'}), 500
 
 
 
@@ -148,46 +146,250 @@ def create_college():
 
     return jsonify({'message': 'College created', 'college': college.to_dict()}), 201
 
+VALID_COLLEGE_STATUSES = {'PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED'}
+
+
+def apply_college_status(college, new_status):
+    """
+    Single source of truth for college status transitions used by Approve,
+    Reject, Suspend, and God Mode college edit.
+
+    We intentionally do NOT mutate user.is_active on suspend/reject/approve:
+    - Access for COLLEGE_ADMIN and CLUB_COORDINATOR is enforced dynamically
+      from college.status in auth_middleware.py.
+    - User has no deactivation_reason column, so an existing is_active=False
+      cannot be safely distinguished from a manual account ban. When approving,
+      we report adminStillInactive=True instead of silently re-enabling.
+    """
+    if new_status not in VALID_COLLEGE_STATUSES:
+        raise ValueError(f"Invalid college status. Must be one of: {', '.join(sorted(VALID_COLLEGE_STATUSES))}")
+
+    college.status = new_status
+    warning = None
+    admin_still_inactive = False
+
+    if new_status == 'APPROVED':
+        college.is_verified = True
+        # Link students who registered with this college name manually
+        manual_students = User.query.filter(
+            User.role == "STUDENT",
+            User.college_id == None,
+            User.college_name_manual.ilike(f"%{college.name}%")
+        ).all()
+        for student in manual_students:
+            student.college_id = college.id
+            student.college_name_manual = None
+
+        if college.admin and not college.admin.is_active:
+            admin_still_inactive = True
+            warning = (
+                "College approved, but its admin account is still marked inactive. "
+                "Because the database cannot tell whether it was disabled by a past "
+                "suspension or manually, please re-activate it in the Users tab if appropriate."
+            )
+    elif new_status in ('REJECTED', 'PENDING'):
+        college.is_verified = False
+
+    from utils.cache import response_cache
+    response_cache.clear()
+
+    return {
+        'adminStillInactive': admin_still_inactive,
+        'warning': warning,
+    }
+
+
 @platform_admin_bp.route('/colleges/<int:college_id>/approve', methods=['PUT'])
 @role_required('PLATFORM_ADMIN')
 def approve_college(college_id):
     college = College.query.get_or_404(college_id)
-    college.status = 'APPROVED'
-    college.is_verified = True
-    
-    # Link students who registered with this college name manually
-    from sqlalchemy import func
-    manual_students = User.query.filter(
-        User.role == "STUDENT",
-        User.college_id == None,
-        User.college_name_manual.ilike(f"%{college.name}%")
-    ).all()
-
-    for student in manual_students:
-        student.college_id = college.id
-        student.college_name_manual = None # clean up
-        
+    meta = apply_college_status(college, 'APPROVED')
     db.session.commit()
-    return jsonify({'message': 'College approved and students linked', 'college': college.to_dict()}), 200
+    payload = {'message': 'College approved and students linked', 'college': college.to_dict()}
+    if meta['adminStillInactive']:
+        payload['adminStillInactive'] = True
+        payload['warning'] = meta['warning']
+    return jsonify(payload), 200
 
 @platform_admin_bp.route('/colleges/<int:college_id>/reject', methods=['PUT'])
 @role_required('PLATFORM_ADMIN')
 def reject_college(college_id):
     college = College.query.get_or_404(college_id)
-    college.status = 'REJECTED'
-    college.is_verified = False
+    apply_college_status(college, 'REJECTED')
     db.session.commit()
-    return jsonify({'message': 'College rejected'}), 200
+    return jsonify({'message': 'College rejected', 'college': college.to_dict()}), 200
 
 @platform_admin_bp.route('/colleges/<int:college_id>/suspend', methods=['PUT'])
 @role_required('PLATFORM_ADMIN')
 def suspend_college(college_id):
     college = College.query.get_or_404(college_id)
-    college.status = 'SUSPENDED'
-    if college.admin:
-        college.admin.is_active = False
+    apply_college_status(college, 'SUSPENDED')
     db.session.commit()
     return jsonify({'message': 'College suspended', 'college': college.to_dict()}), 200
+
+
+@platform_admin_bp.route('/colleges/<int:college_id>', methods=['PUT'])
+@role_required('PLATFORM_ADMIN')
+def update_college(college_id):
+    college = College.query.get_or_404(college_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON body.'}), 400
+
+    if 'name' in data:
+        name = (data.get('name') or '').strip() if isinstance(data.get('name'), str) else ''
+        if not name:
+            return jsonify({'error': 'College name is required.'}), 400
+        if len(name) > 300:
+            return jsonify({'error': 'College name must be 300 characters or fewer.'}), 400
+        college.name = name
+
+    if 'location' in data:
+        loc = data.get('location')
+        if loc is not None and not isinstance(loc, str):
+            return jsonify({'error': 'Location must be text.'}), 400
+        loc = (loc or '').strip()
+        if len(loc) > 300:
+            return jsonify({'error': 'Location must be 300 characters or fewer.'}), 400
+        college.location = loc or None
+
+    if 'website' in data:
+        website = data.get('website')
+        if website is not None and not isinstance(website, str):
+            return jsonify({'error': 'Website must be text.'}), 400
+        website = (website or '').strip()
+        if website and not website.startswith(('http://', 'https://')):
+            return jsonify({'error': 'Website must start with http:// or https://.'}), 400
+        if len(website) > 300:
+            return jsonify({'error': 'Website must be 300 characters or fewer.'}), 400
+        college.website = website or None
+
+    if 'description' in data:
+        desc = data.get('description')
+        if desc is not None and not isinstance(desc, str):
+            return jsonify({'error': 'Description must be text.'}), 400
+        desc = desc or ''
+        if len(desc) > 5000:
+            return jsonify({'error': 'Description must be 5000 characters or fewer.'}), 400
+        college.description = desc
+
+    meta = {'adminStillInactive': False, 'warning': None}
+    if 'status' in data and data.get('status') not in (None, ''):
+        new_status = str(data.get('status')).strip().upper()
+        try:
+            meta = apply_college_status(college, new_status)
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+
+    from utils.cache import response_cache
+    response_cache.clear()
+    db.session.commit()
+
+    payload = {'message': 'College updated', 'college': college.to_dict()}
+    if meta['adminStillInactive']:
+        payload['adminStillInactive'] = True
+        payload['warning'] = meta['warning']
+    return jsonify(payload), 200
+
+
+@platform_admin_bp.route('/clubs/<int:club_id>', methods=['PUT'])
+@role_required('PLATFORM_ADMIN')
+def update_club(club_id):
+    club = Club.query.get_or_404(club_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON body.'}), 400
+
+    if 'name' in data:
+        name = (data.get('name') or '').strip() if isinstance(data.get('name'), str) else ''
+        if not name:
+            return jsonify({'error': 'Club name is required.'}), 400
+        if len(name) > 200:
+            return jsonify({'error': 'Club name must be 200 characters or fewer.'}), 400
+        club.name = name
+
+    if 'category' in data:
+        cat = data.get('category')
+        if cat is not None and not isinstance(cat, str):
+            return jsonify({'error': 'Category must be text.'}), 400
+        cat = (cat or '').strip()
+        if len(cat) > 100:
+            return jsonify({'error': 'Category must be 100 characters or fewer.'}), 400
+        club.category = cat or club.category
+
+    if 'description' in data:
+        desc = data.get('description')
+        if desc is not None and not isinstance(desc, str):
+            return jsonify({'error': 'Description must be text.'}), 400
+        desc = desc or ''
+        if len(desc) > 5000:
+            return jsonify({'error': 'Description must be 5000 characters or fewer.'}), 400
+        club.description = desc
+
+    if 'status' in data and data.get('status') not in (None, ''):
+        new_status = str(data.get('status')).strip().upper()
+        if new_status not in {'APPROVED', 'PENDING', 'SUSPENDED', 'REJECTED'}:
+            return jsonify({'error': 'Invalid club status.'}), 400
+        club.status = new_status
+
+    from utils.cache import response_cache
+    response_cache.clear()
+    db.session.commit()
+    return jsonify({'message': 'Club updated', 'club': club.to_dict()}), 200
+
+
+@platform_admin_bp.route('/events/<int:event_id>', methods=['PUT'])
+@role_required('PLATFORM_ADMIN')
+def update_event(event_id):
+    from datetime import date as _date
+    event = Event.query.get_or_404(event_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON body.'}), 400
+
+    if 'title' in data:
+        title = (data.get('title') or '').strip() if isinstance(data.get('title'), str) else ''
+        if not title:
+            return jsonify({'error': 'Event title is required.'}), 400
+        if len(title) > 300:
+            return jsonify({'error': 'Event title must be 300 characters or fewer.'}), 400
+        event.title = title
+
+    if 'venue' in data:
+        venue = data.get('venue')
+        if venue is not None and not isinstance(venue, str):
+            return jsonify({'error': 'Venue must be text.'}), 400
+        venue = (venue or '').strip()
+        if len(venue) > 300:
+            return jsonify({'error': 'Venue must be 300 characters or fewer.'}), 400
+        event.venue = venue or event.venue
+
+    if 'description' in data:
+        desc = data.get('description')
+        if desc is not None and not isinstance(desc, str):
+            return jsonify({'error': 'Description must be text.'}), 400
+        desc = desc or ''
+        if len(desc) > 10000:
+            return jsonify({'error': 'Description must be 10000 characters or fewer.'}), 400
+        event.description = desc
+
+    if 'status' in data and data.get('status') not in (None, ''):
+        new_status = str(data.get('status')).strip().upper()
+        if new_status not in {'UPCOMING', 'ONGOING', 'COMPLETED', 'CANCELLED'}:
+            return jsonify({'error': 'Invalid event status.'}), 400
+        event.status = new_status
+
+    if 'eventDate' in data and data.get('eventDate') not in (None, ''):
+        raw_date = str(data.get('eventDate')).strip()[:10]
+        try:
+            event.event_date = _date.fromisoformat(raw_date)
+        except ValueError:
+            return jsonify({'error': 'Event date must be a valid YYYY-MM-DD date.'}), 400
+
+    from utils.cache import response_cache
+    response_cache.clear()
+    db.session.commit()
+    return jsonify({'message': 'Event updated', 'event': event.to_dict()}), 200
 
 @platform_admin_bp.route('/pending-approvals', methods=['GET'])
 @role_required('PLATFORM_ADMIN')
@@ -393,10 +595,15 @@ def get_all_registrations():
 @role_required('PLATFORM_ADMIN')
 def nuke_test_data():
     """
-    DESTRUCTIVE: Wipes all data except the Platform Admin user.
-    Requires confirmation key in the request body: { "confirm": "NUKE_ALL_DATA" }
+    DESTRUCTIVE: Disabled outside explicit local development/testing.
+    Requires BOTH FLASK_ENV in ('development', 'testing') AND ALLOW_NUKE_TEST_DATA=true.
     """
-    data = request.get_json() or {}
+    import os
+    env = (os.environ.get('FLASK_ENV') or 'production').lower()
+    if env not in ('development', 'testing') or os.environ.get('ALLOW_NUKE_TEST_DATA') != 'true':
+        return jsonify({'error': 'This endpoint is disabled in this environment.'}), 403
+
+    data = request.get_json(silent=True) or {}
     if data.get('confirm') != 'NUKE_ALL_DATA':
         return jsonify({'error': 'Confirmation key required. Send { "confirm": "NUKE_ALL_DATA" }'}), 400
 
@@ -429,8 +636,7 @@ def nuke_test_data():
         College.query.delete()
         
         # Keep only the designated Platform Admin
-        # Keep designated Platform Admins
-        admin_emails = ['prathamkumarhr@gmail.com', 'eit@gmail.com']
+        admin_emails = [PLATFORM_ADMIN_EMAIL]
         User.query.filter(~User.email.in_(admin_emails)).delete(synchronize_session='fetch')
 
 
@@ -440,6 +646,6 @@ def nuke_test_data():
 
     except Exception as e:
         db.session.rollback()
-        import traceback
-        traceback.print_exc()
-        return jsonify({'error': str(e)}), 500
+        from utils.logging_utils import logger
+        logger.error("nuke_test_data_error", error=str(e))
+        return jsonify({'error': 'Internal Server Error'}), 500

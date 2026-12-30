@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify
-from middleware.auth_middleware import jwt_required, get_jwt_identity
+from middleware.auth_middleware import jwt_required, get_jwt_identity, role_required
 from datetime import datetime
 import uuid
 
@@ -7,8 +7,9 @@ from models import (
     db, TeamRegistration, TeamMember,
     Event, User, Notification, EventRegistration
 )
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 from utils.event_utils import is_registration_open
+from utils.validators import validate_payment_ref
 
 team_bp = Blueprint('team_registration', __name__)
 
@@ -73,35 +74,45 @@ def get_team_status(team_id):
 
 # --- ADMIN RESET ROUTES ---
 
+def _can_manage_event(user, event):
+    if not user or not event:
+        return False
+    if user.role == "PLATFORM_ADMIN":
+        return True
+    if user.role == "COLLEGE_ADMIN":
+        return user.college_id is not None and event.college_id == user.college_id
+    if user.role == "CLUB_COORDINATOR":
+        return user.club_id is not None and event.club_id == user.club_id
+    return False
+
+
 @team_bp.route("/teams/<int:team_id>", methods=["DELETE"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN")
 def delete_team(team_id):
     user = request.user
-    user_role = user.role
-    
-    if user_role not in ["CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN"]:
-        return jsonify({"message": "Unauthorized"}), 403
-        
     team = TeamRegistration.query.get_or_404(team_id)
-    
+
+    if not _can_manage_event(user, team.event):
+        return jsonify({"message": "Unauthorized"}), 403
+
     # Also delete associated EventRegistration if it exists (for COMPLETED teams)
     reg = EventRegistration.query.filter_by(event_id=team.event_id, team_name=team.team_name).first()
     if reg:
         db.session.delete(reg)
-        
+
     db.session.delete(team)
     db.session.commit()
     return jsonify({"message": "Team registration deleted successfully"}), 200
 
 @team_bp.route("/events/<int:event_id>/reset-all-teams", methods=["DELETE"])
-@jwt_required()
+@role_required("CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN")
 def reset_all_teams(event_id):
     user = request.user
-    user_role = user.role
-    
-    if user_role not in ["CLUB_COORDINATOR", "COLLEGE_ADMIN", "PLATFORM_ADMIN"]:
+    event = Event.query.get_or_404(event_id)
+
+    if not _can_manage_event(user, event):
         return jsonify({"message": "Unauthorized"}), 403
-        
+
     teams = TeamRegistration.query.filter_by(event_id=event_id).all()
     for t in teams:
         # Delete associated EventRegistration
@@ -109,7 +120,7 @@ def reset_all_teams(event_id):
         if reg:
             db.session.delete(reg)
         db.session.delete(t)
-        
+
     db.session.commit()
     return jsonify({"message": "All team registrations reset successfully"}), 200
 
@@ -220,6 +231,10 @@ def create_team():
             
         if leader.role != "STUDENT":
             return jsonify({"message": "Only students can register teams."}), 403
+
+        # Intra-college validation for the team leader
+        if getattr(event, 'event_scope', 'INTRA') == 'INTRA' and leader.college_id != event.college_id:
+            return jsonify({"message": "This event is only open to students of the host college."}), 403
 
         # Registration locks (deadline, status, capacity)
         is_open, reason = is_registration_open(event)
@@ -473,16 +488,21 @@ def confirm_team_payment(team_id):
                 return jsonify({"message": "Registration is already complete"}), 400
             return jsonify({"message": f"Cannot pay at this stage (Status: {team.status})"}), 400
             
+        if is_leader and team.leader_payment_status in ['PAID', 'FREE']:
+            return jsonify({"message": "Your payment is already verified"}), 409
+        if member_rec and member_rec.payment_status in ['PAID', 'FREE']:
+            return jsonify({"message": "Your payment is already verified"}), 409
+
         # HANDLE DUAL VERIFICATION (SCREENSHOT + REF NO)
         if 'screenshot' not in request.files:
             return jsonify({"message": "Payment screenshot is required"}), 400
         
-        payment_ref = request.form.get('paymentRef')
-        if not payment_ref:
-            return jsonify({"message": "Transaction Reference Number is required"}), 400
+        payment_ref, err = validate_payment_ref(request.form.get('paymentRef'))
+        if err:
+            return jsonify({"message": err}), 400
         
         file = request.files['screenshot']
-        payment_url = save_file(file, 'payments')
+        payment_url = save_file(file, 'payments', is_private=True)
         
         if not payment_url:
             return jsonify({"message": "Invalid file type. Please upload an image."}), 400

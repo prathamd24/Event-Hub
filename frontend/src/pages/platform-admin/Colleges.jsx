@@ -32,9 +32,24 @@ export default function PlatformAdminColleges() {
         }
     };
 
-    const handleApprove  = async (id) => { try { await api.put(`/api/platform-admin/colleges/${id}/approve`);  toast('Approved ✓', 'success'); fetchColleges(); } catch { toast('Failed', 'error'); } };
-    const handleReject   = async (id) => { try { await api.put(`/api/platform-admin/colleges/${id}/reject`);   toast('Rejected',  'success'); fetchColleges(); } catch { toast('Failed', 'error'); } };
-    const handleSuspend  = async (id) => { try { await api.put(`/api/platform-admin/colleges/${id}/suspend`);  toast('Suspended', 'success'); fetchColleges(); } catch { toast('Failed', 'error'); } };
+    const handleApprove  = async (id) => {
+        try {
+            const res = await api.put(`/api/platform-admin/colleges/${id}/approve`);
+            toast('Approved ✓', 'success');
+            if (res.data?.warning) toast(res.data.warning, 'error');
+            fetchColleges();
+        } catch (e) {
+            toast(e.response?.data?.error || e.response?.data?.message || 'Approve failed', 'error');
+        }
+    };
+    const handleReject   = async (id) => {
+        try { await api.put(`/api/platform-admin/colleges/${id}/reject`); toast('Rejected', 'success'); fetchColleges(); }
+        catch (e) { toast(e.response?.data?.error || e.response?.data?.message || 'Reject failed', 'error'); }
+    };
+    const handleSuspend  = async (id) => {
+        try { await api.put(`/api/platform-admin/colleges/${id}/suspend`); toast('Suspended', 'success'); fetchColleges(); }
+        catch (e) { toast(e.response?.data?.error || e.response?.data?.message || 'Suspend failed', 'error'); }
+    };
     const handleSuccess  = (newCollege) => setColleges([newCollege, ...colleges]);
 
     if (loading) return <LoadingSpinner />;

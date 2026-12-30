@@ -1,15 +1,14 @@
 import React from 'react';
-import Navbar from '../../components/Navbar';
 import Footer from '../../components/Footer';
 import { motion } from 'framer-motion';
 import { Shield } from 'lucide-react';
 
+const LAST_UPDATED = 'December 31, 2026';
+
 export default function PrivacyPolicy() {
     return (
-        <div className="min-h-screen bg-[#020617] text-slate-200">
-            <Navbar />
-            
-            <main className="max-w-4xl mx-auto px-6 py-24 min-h-screen">
+        <div className="min-h-screen bg-[#020617] text-slate-200 flex flex-col">
+            <main className="flex-1 max-w-4xl mx-auto px-6 py-24 w-full">
                 <motion.div
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -21,63 +20,65 @@ export default function PrivacyPolicy() {
                         </div>
                         <div>
                             <h1 className="text-4xl font-bold text-white tracking-tight">Privacy Policy</h1>
-                            <p className="text-slate-400 mt-2">Last updated: {new Date().toLocaleDateString()}</p>
+                            <p className="text-slate-400 mt-2">Last updated: {LAST_UPDATED}</p>
                         </div>
                     </div>
 
                     <div className="prose prose-invert prose-slate max-w-none space-y-6 text-slate-300">
                         <section className="space-y-4">
-                            <h2 className="text-2xl font-semibold text-white">1. Introduction</h2>
+                            <h2 className="text-2xl font-semibold text-white">1. Overview</h2>
                             <p>
-                                Welcome to Event Hub. We respect your privacy and are committed to protecting your personal data. 
-                                This privacy policy will inform you as to how we look after your personal data when you visit our website 
-                                and tell you about your privacy rights.
+                                This page explains what information Event Hub collects and which services
+                                it uses to run the platform.
                             </p>
                         </section>
 
                         <section className="space-y-4">
-                            <h2 className="text-2xl font-semibold text-white">2. The Data We Collect</h2>
-                            <p>We may collect, use, store and transfer different kinds of personal data about you which we have grouped together follows:</p>
-                            <ul className="list-disc pl-6 space-y-2 text-slate-400">
-                                <li><strong className="text-slate-300">Identity Data:</strong> includes first name, last name, username, and profile metadata linked to your Google/Firebase authentication.</li>
-                                <li><strong className="text-slate-300">Contact Data:</strong> includes email address.</li>
-                                <li><strong className="text-slate-300">Technical Data:</strong> includes internet protocol (IP) address, your login data, browser type and version via our platform telemetry metrics.</li>
-                                <li><strong className="text-slate-300">Profile Data:</strong> includes your academic college affiliation, club memberships, event registrations, and submitted feedback.</li>
+                            <h2 className="text-2xl font-semibold text-white">2. Information Event Hub Collects</h2>
+                            <ul className="list-disc pl-6 space-y-2 text-slate-300">
+                                <li><strong className="text-white">Account &amp; Identity:</strong> name, email address, role, profile photo, and Google/Firebase user ID.</li>
+                                <li><strong className="text-white">Student &amp; College Profile:</strong> college affiliation (or manually entered college name), roll number, department, year of study, semester, phone number, and volunteer points/badges.</li>
+                                <li><strong className="text-white">Events, Clubs &amp; Teams:</strong> club memberships, event registrations, team names and member invites, notifications, feedback ratings/comments, and uploaded event or club photos.</li>
+                                <li><strong className="text-white">Manual Payment Proofs:</strong> for paid events, uploaded payment screenshots and transaction reference numbers. Payment screenshots are stored privately and served only to authorized reviewers and the submitting participant.</li>
+                                <li><strong className="text-white">Technical &amp; Operational Logs:</strong> request ID, HTTP method, route path, status code, duration, and IP-based rate-limit counters. Crash reports record the error message, stack preview, route, and app version without personal data.</li>
                             </ul>
                         </section>
 
                         <section className="space-y-4">
-                            <h2 className="text-2xl font-semibold text-white">3. How We Use Your Data</h2>
-                            <p>We will only use your personal data when the law allows us to. Most commonly, we will use your personal data in the following circumstances:</p>
-                            <ul className="list-disc pl-6 space-y-2 text-slate-400">
-                                <li>To register you as a new user on our platform.</li>
-                                <li>To manage event registrations and team formations.</li>
-                                <li>To process and deliver college administration features.</li>
-                                <li>To use data analytics to improve our website, products/services, marketing, and user relationships.</li>
+                            <h2 className="text-2xl font-semibold text-white">3. Services Used to Operate Event Hub</h2>
+                            <ul className="list-disc pl-6 space-y-2 text-slate-300">
+                                <li><strong className="text-white">Google Firebase Authentication:</strong> handles sign-in, password resets, and ID token issuance so account passwords are not stored in our application database.</li>
+                                <li><strong className="text-white">Firebase Hosting:</strong> hosts and delivers the web frontend.</li>
+                                <li><strong className="text-white">Render:</strong> hosts the Flask backend API.</li>
+                                <li><strong className="text-white">Neon (PostgreSQL):</strong> stores application database records.</li>
+                                <li><strong className="text-white">Cloudinary:</strong> stores uploaded images and authenticated private payment proofs when configured.</li>
+                                <li><strong className="text-white">Google Gemini:</strong> used only by the Platform Admin analytics query tool for read-only aggregate questions.</li>
                             </ul>
                         </section>
 
                         <section className="space-y-4">
-                            <h2 className="text-2xl font-semibold text-white">4. Data Security</h2>
+                            <h2 className="text-2xl font-semibold text-white">4. Browser Storage</h2>
                             <p>
-                                We have put in place appropriate security measures to prevent your personal data from being accidentally lost, 
-                                used or accessed in an unauthorised way, altered or disclosed. Event Hub uses secure Firebase Authentication 
-                                for credential management so your core passwords never touch our database.
+                                Event Hub uses browser <code className="text-indigo-300">localStorage</code> and{' '}
+                                <code className="text-indigo-300">sessionStorage</code> for functional behavior:
+                                theme preference, cookie banner acknowledgement, temporary non-sensitive form drafts
+                                saved on idle logout, scroll position on back navigation, and chunk-reload loop protection.
+                                Firebase Authentication also stores session state in the browser to keep you signed in.
                             </p>
                         </section>
 
                         <section className="space-y-4">
-                            <h2 className="text-2xl font-semibold text-white">5. Cookies</h2>
-                            <p>
-                                You can set your browser to refuse all or some browser cookies, or to alert you when websites set or access cookies. 
-                                Our platform stores minimal local storage tokens purely functional for maintaining your active session across tabs.
-                            </p>
+                            <h2 className="text-2xl font-semibold text-white">5. How Information Is Used</h2>
+                            <ul className="list-disc pl-6 space-y-2 text-slate-300">
+                                <li>To sign you in and enforce role-based access for students, club coordinators, college admins, and platform admins.</li>
+                                <li>To display colleges, clubs, and events, manage registrations and teams, and verify manual payment proofs.</li>
+                                <li>To protect routes with rate limits, structured logging, and crash reporting.</li>
+                            </ul>
                         </section>
-                        
+
                         <div className="mt-12 p-6 bg-slate-800/50 rounded-2xl border border-white/5">
-                            <p className="text-sm text-slate-400">
-                                If you have any questions about this privacy policy, including any requests to exercise your legal rights, 
-                                please contact the Platform Administrator.
+                            <p className="text-sm text-slate-300">
+                                Questions about your account or data? Please contact the Platform Administrator.
                             </p>
                         </div>
                     </div>

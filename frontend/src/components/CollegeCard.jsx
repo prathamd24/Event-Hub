@@ -15,7 +15,11 @@ const CollegeCard = ({ college }) => {
                 {college.bannerUrl && (
                     <img
                         src={`${BASE}${college.bannerUrl}`}
-                        alt="banner"
+                        loading="lazy"
+                        decoding="async"
+                        width="400"
+                        height="192"
+                        alt={`${college.name || 'College'} banner`}
                         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                         onError={e => e.target.style.display = 'none'}
                     />
@@ -33,7 +37,7 @@ const CollegeCard = ({ college }) => {
                     <div className="absolute inset-0 bg-indigo-500/20 blur-2xl rounded-full scale-150 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
                     <div className="w-24 h-24 rounded-[1.8rem] border-[4px] border-[#0f172a] overflow-hidden bg-white flex items-center justify-center shadow-2xl relative z-10 group-hover:scale-105 transition-transform duration-500">
                         {college.logoUrl ? (
-                            <img src={`${BASE}${college.logoUrl}`} alt="logo" className="w-full h-full object-contain p-2" />
+                            <img src={`${BASE}${college.logoUrl}`} loading="lazy" decoding="async" width="96" height="96" alt={`${college.name || 'College'} logo`} className="w-full h-full object-contain p-2" />
                         ) : (
                             <div className="w-full h-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
                                 <span className="text-white font-display font-black text-4xl">{college.name?.charAt(0).toUpperCase()}</span>
@@ -130,32 +134,32 @@ const CollegeCard = ({ college }) => {
                 {/* Extended Social & Contact Icons */}
                 <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
                     {college.website && (
-                        <a href={college.website} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="w-8 h-8 rounded-full bg-slate-800/50 hover:bg-slate-700/80 flex items-center justify-center text-slate-300 hover:text-white transition-all border border-slate-700/50 hover:border-white/20">
+                        <a href={college.website} target="_blank" rel="noreferrer" aria-label="College website" onClick={e => e.stopPropagation()} className="w-11 h-11 rounded-full bg-slate-800/50 hover:bg-slate-700/80 flex items-center justify-center text-slate-300 hover:text-white transition-all border border-slate-700/50 hover:border-white/20">
                             🌐
                         </a>
                     )}
                     {college.instagram && (
-                        <a href={college.instagram.startsWith('http') ? college.instagram : `https://instagram.com/${college.instagram.replace('@','')}`} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="w-8 h-8 rounded-full bg-slate-800/50 hover:bg-pink-500/20 flex items-center justify-center text-slate-300 hover:text-pink-400 transition-all border border-slate-700/50 hover:border-pink-500/50">
+                        <a href={college.instagram.startsWith('http') ? college.instagram : `https://instagram.com/${college.instagram.replace('@','')}`} target="_blank" rel="noreferrer" aria-label="College Instagram" onClick={e => e.stopPropagation()} className="w-11 h-11 rounded-full bg-slate-800/50 hover:bg-pink-500/20 flex items-center justify-center text-slate-300 hover:text-pink-400 transition-all border border-slate-700/50 hover:border-pink-500/50">
                             📸
                         </a>
                     )}
                     {college.linkedin && (
-                        <a href={college.linkedin} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="w-8 h-8 rounded-full bg-slate-800/50 hover:bg-blue-500/20 flex items-center justify-center text-slate-300 hover:text-blue-400 transition-all border border-slate-700/50 hover:border-blue-500/50">
+                        <a href={college.linkedin} target="_blank" rel="noreferrer" aria-label="College LinkedIn" onClick={e => e.stopPropagation()} className="w-11 h-11 rounded-full bg-slate-800/50 hover:bg-blue-500/20 flex items-center justify-center text-slate-300 hover:text-blue-400 transition-all border border-slate-700/50 hover:border-blue-500/50">
                             💼
                         </a>
                     )}
                     {college.twitter && (
-                        <a href={college.twitter} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="w-8 h-8 rounded-full bg-slate-800/50 hover:bg-sky-500/20 flex items-center justify-center text-slate-300 hover:text-sky-400 transition-all border border-slate-700/50 hover:border-sky-500/50">
+                        <a href={college.twitter} target="_blank" rel="noreferrer" aria-label="College Twitter" onClick={e => e.stopPropagation()} className="w-11 h-11 rounded-full bg-slate-800/50 hover:bg-sky-500/20 flex items-center justify-center text-slate-300 hover:text-sky-400 transition-all border border-slate-700/50 hover:border-sky-500/50">
                             🐦
                         </a>
                     )}
                     {college.facebook && (
-                        <a href={college.facebook} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="w-8 h-8 rounded-full bg-slate-800/50 hover:bg-indigo-500/20 flex items-center justify-center text-slate-300 hover:text-indigo-400 transition-all border border-slate-700/50 hover:border-indigo-500/50">
+                        <a href={college.facebook} target="_blank" rel="noreferrer" aria-label="College Facebook" onClick={e => e.stopPropagation()} className="w-11 h-11 rounded-full bg-slate-800/50 hover:bg-indigo-500/20 flex items-center justify-center text-slate-300 hover:text-indigo-400 transition-all border border-slate-700/50 hover:border-indigo-500/50">
                             📘
                         </a>
                     )}
                     {college.contactEmail && (
-                        <a href={`mailto:${college.contactEmail}`} onClick={e => e.stopPropagation()} className="w-8 h-8 rounded-full bg-slate-800/50 hover:bg-emerald-500/20 flex items-center justify-center text-slate-300 hover:text-emerald-400 transition-all border border-slate-700/50 hover:border-emerald-500/50">
+                        <a href={`mailto:${college.contactEmail}`} aria-label="Email college" onClick={e => e.stopPropagation()} className="w-11 h-11 rounded-full bg-slate-800/50 hover:bg-emerald-500/20 flex items-center justify-center text-slate-300 hover:text-emerald-400 transition-all border border-slate-700/50 hover:border-emerald-500/50">
                             ✉️
                         </a>
                     )}

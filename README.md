@@ -126,8 +126,7 @@ college-event-hub/
 │   └── firebase.json           # Firebase hosting config
 │
 ├── wsgi.py                     # Root-level WSGI entrypoint (adds backend/ to path)
-├── render.yaml                 # Render deployment config
-└── requirements.txt            # Root-level requirements (for Render)
+└── render.yaml                 # Render deployment blueprint
 ```
 
 ---

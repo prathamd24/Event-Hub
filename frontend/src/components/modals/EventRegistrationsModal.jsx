@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../../services/api';
 import { toast } from '../Toast';
-import { BACKEND_URL } from '../../config';
+import { fetchPrivatePaymentProof } from '../../utils/media';
 import LoadingSpinner from '../LoadingSpinner';
 import { exportToExcel } from '../../utils/exportToExcel';
 
@@ -11,7 +11,22 @@ export default function EventRegistrationsModal({ event, isOpen, onClose, role =
     const [registrations, setRegistrations] = useState([]);
     const [teams, setTeams] = useState([]);
     const [selectedImage, setSelectedImage] = useState(null);
-    const BASE = BACKEND_URL;
+
+    const openProof = async (endpointPath) => {
+        try {
+            const url = await fetchPrivatePaymentProof(endpointPath);
+            setSelectedImage(url);
+        } catch {
+            toast('Could not load payment proof', 'error');
+        }
+    };
+
+    const closeProof = () => {
+        if (selectedImage && selectedImage.startsWith('blob:')) {
+            URL.revokeObjectURL(selectedImage);
+        }
+        setSelectedImage(null);
+    };
 
     useEffect(() => {
         if (isOpen && event) {
@@ -369,7 +384,7 @@ export default function EventRegistrationsModal({ event, isOpen, onClose, role =
 
                                                 {reg.paymentScreenshotUrl && (
                                                     <button 
-                                                        onClick={() => setSelectedImage(`${BASE}${reg.paymentScreenshotUrl}`)}
+                                                        onClick={() => openProof(`/api/files/payment-proof/registration/${reg.id}`)}
                                                         className="p-2 bg-indigo-500/20 text-indigo-400 rounded-lg hover:bg-indigo-500/30 transition-all border border-indigo-500/20"
                                                         title="View Payment Proof"
                                                     >
@@ -435,7 +450,7 @@ export default function EventRegistrationsModal({ event, isOpen, onClose, role =
                                                 status: team.leaderPaymentStatus,
                                                 paymentRef: team.leaderPaymentRef,
                                                 paymentShot: team.leaderPaymentScreenshot,
-                                                onViewShot: (shot) => setSelectedImage(`${BASE}${shot}`),
+                                                onViewShot: () => openProof(`/api/files/payment-proof/team-leader/${team.id}`),
                                                 onVerify: handleVerifyTeamLeader,
                                                 onReject: handleRejectTeamLeader
                                             })}
@@ -450,7 +465,7 @@ export default function EventRegistrationsModal({ event, isOpen, onClose, role =
                                                 status: member.paymentStatus,
                                                 paymentRef: member.paymentRef,
                                                 paymentShot: member.paymentScreenshot,
-                                                onViewShot: (shot) => setSelectedImage(`${BASE}${shot}`),
+                                                onViewShot: () => openProof(`/api/files/payment-proof/team-member/${member.id}`),
                                                 onVerify: handleVerifyTeamMember,
                                                 onReject: handleRejectTeamMember
                                             }))}
@@ -467,9 +482,9 @@ export default function EventRegistrationsModal({ event, isOpen, onClose, role =
 
             {/* Lightbox */}
             {selectedImage && (
-                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/95 p-8 animate-in fade-in duration-300" onClick={() => setSelectedImage(null)}>
-                    <img src={selectedImage} className="max-w-full max-h-full object-contain rounded-2xl shadow-2xl" />
-                    <button className="absolute top-8 right-8 p-4 text-white hover:bg-white/10 rounded-full transition-colors">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/95 p-8 animate-in fade-in duration-300" onClick={closeProof}>
+                    <img src={selectedImage} className="max-w-full max-h-full object-contain rounded-2xl shadow-2xl" alt="Payment Confirmation Screenshot" />
+                    <button onClick={closeProof} aria-label="Close payment screenshot" className="absolute top-8 right-8 p-4 text-white hover:bg-white/10 rounded-full transition-colors">
                         <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>
                     <div className="absolute bottom-8 left-1/2 -translate-x-1/2 px-6 py-3 bg-white/10 backdrop-blur-md rounded-2xl border border-white/10 text-white text-[10px] font-black uppercase tracking-widest">

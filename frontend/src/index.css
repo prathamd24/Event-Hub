@@ -60,6 +60,18 @@
   }
 }
 
+/* Visible keyboard focus ring that overrides Tailwind outline-none / focus:outline-none.
+   Placed outside @layer base with !important so utility classes cannot hide focus states. */
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid #818cf8 !important;
+  outline-offset: 2px !important;
+}
+
+[data-theme="light"] :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid #4338ca !important;
+  outline-offset: 2px !important;
+}
+
 /* ─────────────────────────────────────────────
    LIGHT MODE OVERRIDES
 ───────────────────────────────────────────── */
@@ -124,6 +136,35 @@
 /* Text colors */
 [data-theme="light"] .text-white {
   color: #0f172a !important;
+}
+
+/* Preserve white text on solid dark/saturated controls in light mode for WCAG AA contrast.
+   Lighter green/amber fills (emerald-500/600, green-600, amber-500/600) already have >=4.7:1
+   contrast with #0f172a and are intentionally left dark. */
+[data-theme="light"] :is(
+  .bg-indigo-500, .bg-indigo-600, .bg-indigo-700,
+  .bg-purple-600, .bg-purple-700,
+  .bg-violet-600, .bg-violet-700,
+  .bg-blue-600, .bg-blue-700,
+  .bg-red-600, .bg-red-700, .bg-red-900, .bg-red-900\/90,
+  .bg-rose-600, .bg-rose-700,
+  .bg-pink-600, .bg-pink-700,
+  .bg-emerald-700
+).text-white,
+[data-theme="light"] :is(
+  .bg-indigo-500, .bg-indigo-600, .bg-indigo-700,
+  .bg-indigo-950\/90, .bg-emerald-950\/90, .bg-red-950\/95,
+  .bg-purple-600, .bg-purple-700,
+  .bg-violet-600, .bg-violet-700,
+  .bg-blue-600, .bg-blue-700,
+  .bg-red-600, .bg-red-700, .bg-red-900, .bg-red-900\/90,
+  .bg-rose-600, .bg-rose-700,
+  .bg-pink-600, .bg-pink-700,
+  .bg-emerald-700
+) .text-white,
+[data-theme="light"] nav a.bg-indigo-500.text-white,
+[data-theme="light"] nav a.bg-indigo-600.text-white {
+  color: #ffffff !important;
 }
 
 [data-theme="light"] .text-slate-300 {
@@ -211,7 +252,20 @@
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.3s ease-out;
+  animation: fadeIn 0.25s ease-out;
+}
+
+.page-transition {
+  animation: fadeIn 0.22s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Hide scrollbar (for horizontal scrolling tabs) */

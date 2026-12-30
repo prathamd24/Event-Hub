@@ -3,14 +3,20 @@ import api from '../../services/api';
 import { toast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
 import { BACKEND_URL } from '../../config';
+import UploadProgress from '../UploadProgress';
+import { calcUploadPercent, isCanceledUpload } from '../../utils/uploadProgress';
 
 export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }) {
     const { user } = useAuth();
     const [loading, setLoading] = useState(false);
+    const [uploadProgress, setUploadProgress] = useState(0);
+    const [uploadError, setUploadError] = useState('');
     const [screenshot, setScreenshot] = useState(null);
     const [preview, setPreview] = useState(null);
     const [transactionId, setTransactionId] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
     const fileInputRef = useRef(null);
+    const abortRef = useRef(null);
     const BASE = BACKEND_URL;
 
     if (!isOpen || !event) return null;
@@ -20,34 +26,69 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
     const isTeamOnly = regType === 'TEAM';
     const isBoth = regType === 'BOTH';
 
+    const handleClose = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+        onClose();
+    };
+
+    const handleCancelUpload = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+    };
+
     const handleFileChange = (e) => {
         const file = e.target.files[0];
         if (file) {
             setScreenshot(file);
             setPreview(URL.createObjectURL(file));
+            setUploadError('');
+            setUploadProgress(0);
+            setFieldErrors((prev) => ({ ...prev, screenshot: '' }));
         }
     };
 
     const handleRegistration = async () => {
-        if (isPaid && !screenshot) {
-            toast('Please upload your payment screenshot', 'error');
-            return;
-        }
-        if (isPaid && !transactionId.trim()) {
-            toast('Please enter the Transaction ID / Reference No.', 'error');
-            return;
+        if (isPaid) {
+            const nextErrors = {};
+            if (!screenshot) {
+                nextErrors.screenshot = 'Select a payment screenshot (JPG, PNG, or WEBP, max 5MB) to continue.';
+            }
+            if (!transactionId.trim()) {
+                nextErrors.transactionId = 'Enter the 12-digit transaction or reference number from your payment app.';
+            }
+            if (Object.keys(nextErrors).length > 0) {
+                setFieldErrors(nextErrors);
+                return;
+            }
+            setFieldErrors({});
         }
 
         setLoading(true);
+        setUploadError('');
+        setUploadProgress(0);
         try {
             if (isPaid) {
+                const controller = new AbortController();
+                abortRef.current = controller;
                 const formData = new FormData();
                 formData.append('screenshot', screenshot);
                 formData.append('paymentRef', transactionId.trim());
-                
+
                 const res = await api.post(`/api/student/events/${event.id}/submit-payment`, formData, {
-                    headers: { 'Content-Type': 'multipart/form-data' }
+                    headers: { 'Content-Type': 'multipart/form-data' },
+                    signal: controller.signal,
+                    onUploadProgress: (progressEvent) => {
+                        const pct = calcUploadPercent(progressEvent);
+                        if (pct !== null) setUploadProgress(pct);
+                    },
                 });
+                abortRef.current = null;
+                setUploadProgress(100);
                 toast('Registration & Payment Successful! ⚡', 'success');
                 if (onSuccess) onSuccess(res.data);
                 onClose();
@@ -58,7 +99,18 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
                 onClose();
             }
         } catch (err) {
-            toast(err.response?.data?.message || 'Registration failed. Please try again.', 'error');
+            abortRef.current = null;
+            if (isCanceledUpload(err)) {
+                setUploadProgress(0);
+                setUploadError('Upload canceled. Your file is still selected — retry whenever you are ready.');
+                toast('Upload canceled', 'info');
+                return;
+            }
+            const msg = err.response?.data?.message || 'Upload failed — check your connection and try again.';
+            if (isPaid) {
+                setUploadError(msg);
+            }
+            toast(msg, 'error');
         } finally {
             setLoading(false);
         }
@@ -77,7 +129,7 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
                         <h2 className="text-xl font-black text-white tracking-tight leading-none uppercase italic">JOIN <span className="text-indigo-400">EVENT</span></h2>
                         <div className="h-1 w-8 bg-indigo-500 rounded-full mt-2" />
                     </div>
-                    <button onClick={onClose} className="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/5 rounded-2xl transition-all">
+                    <button type="button" onClick={handleClose} aria-label="Close modal" className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/5 rounded-2xl transition-all">
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
                     </button>
                 </div>
@@ -173,17 +225,34 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
                                             </div>
                                         )}
                                     </div>
+                                    {fieldErrors.screenshot && (
+                                        <p id="reg-screenshot-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                            {fieldErrors.screenshot}
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div>
                                     <p className="text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2 font-display italic">2. Transaction ID / Reference No.</p>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         placeholder="Enter the 12-digit Ref No."
                                         value={transactionId}
-                                        onChange={(e) => setTransactionId(e.target.value)}
-                                        className="w-full bg-white/[0.03] border border-white/10 rounded-xl px-4 py-3 text-white text-xs outline-none focus:border-indigo-500/50 transition-all font-bold placeholder:text-slate-700 placeholder:font-normal"
+                                        onChange={(e) => {
+                                            setTransactionId(e.target.value);
+                                            if (fieldErrors.transactionId) {
+                                                setFieldErrors((prev) => ({ ...prev, transactionId: '' }));
+                                            }
+                                        }}
+                                        aria-invalid={Boolean(fieldErrors.transactionId)}
+                                        aria-describedby={fieldErrors.transactionId ? 'reg-txn-error' : undefined}
+                                        className={`w-full bg-white/[0.03] border rounded-xl px-4 py-3 text-white text-xs outline-none transition-all font-bold placeholder:text-slate-700 placeholder:font-normal ${fieldErrors.transactionId ? 'border-red-500/70 focus:border-red-400' : 'border-white/10 focus:border-indigo-500/50'}`}
                                     />
+                                    {fieldErrors.transactionId && (
+                                        <p id="reg-txn-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                            {fieldErrors.transactionId}
+                                        </p>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -192,10 +261,20 @@ export default function RegisterEventModal({ isOpen, onClose, event, onSuccess }
                     {/* Normal Action Area */}
                     {!isTeamOnly ? (
                         <div className="space-y-4 pt-2">
-                            <button 
+                            {isPaid && (
+                                <UploadProgress
+                                    uploading={loading}
+                                    progress={uploadProgress}
+                                    error={uploadError}
+                                    onCancel={handleCancelUpload}
+                                    onRetry={handleRegistration}
+                                    label="Uploading payment proof..."
+                                />
+                            )}
+                            <button
                                 onClick={handleRegistration}
                                 disabled={loading}
-                                className="w-full py-5 rounded-3xl bg-white text-slate-950 font-black text-xs uppercase tracking-[0.2em] hover:bg-slate-100 transition-all shadow-2xl flex items-center justify-center gap-3 disabled:opacity-50 active:scale-95"
+                                className="w-full min-h-[44px] py-5 rounded-3xl bg-white text-slate-950 font-black text-xs uppercase tracking-[0.2em] hover:bg-slate-100 transition-all shadow-2xl flex items-center justify-center gap-3 disabled:opacity-50 active:scale-95"
                             >
                                 {loading ? (
                                     <div className="flex items-center gap-2">

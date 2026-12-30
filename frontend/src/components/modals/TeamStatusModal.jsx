@@ -1,14 +1,21 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
 import { toast } from '../Toast';
+import { fetchPrivatePaymentProof } from '../../utils/media';
+import UploadProgress from '../UploadProgress';
+import { calcUploadPercent, isCanceledUpload } from '../../utils/uploadProgress';
 
 export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
     const [team, setTeam] = useState(null);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
+    const [uploadProgress, setUploadProgress] = useState(0);
+    const [uploadError, setUploadError] = useState('');
     const [selectedFile, setSelectedFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
     const [paymentRef, setPaymentRef] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
+    const abortRef = useRef(null);
 
     useEffect(() => {
         if (isOpen && teamId) {
@@ -29,36 +36,82 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
         }
     };
 
+    const handleClose = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+        onClose();
+    };
+
+    const handleCancelUpload = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+    };
+
     const handleFileSelect = (e) => {
         const file = e.target.files[0];
         if (file) {
             setSelectedFile(file);
+            setUploadError('');
+            setUploadProgress(0);
+            setFieldErrors((prev) => ({ ...prev, screenshot: '' }));
             const reader = new FileReader();
             reader.onloadend = () => setPreviewUrl(reader.result);
             reader.readAsDataURL(file);
         }
     };
     const handlePayment = async () => {
-        if (!selectedFile || !paymentRef.trim()) {
-            toast('Please upload a screenshot and enter Ref No.', 'error');
+        const nextErrors = {};
+        if (!selectedFile) {
+            nextErrors.screenshot = 'Attach a screenshot of your payment (PNG or JPG, max 5MB) before submitting.';
+        }
+        if (!paymentRef.trim()) {
+            nextErrors.paymentRef = 'Enter the transaction reference number from your payment app.';
+        }
+        if (Object.keys(nextErrors).length > 0) {
+            setFieldErrors(nextErrors);
             return;
         }
+        setFieldErrors({});
         setSubmitting(true);
+        setUploadError('');
+        setUploadProgress(0);
+        const controller = new AbortController();
+        abortRef.current = controller;
         const formData = new FormData();
         formData.append('screenshot', selectedFile);
         formData.append('paymentRef', paymentRef);
 
         try {
             await api.post(`/api/team/${teamId}/confirm-payment`, formData, {
-                headers: { 'Content-Type': 'multipart/form-data' }
+                headers: { 'Content-Type': 'multipart/form-data' },
+                signal: controller.signal,
+                onUploadProgress: (progressEvent) => {
+                    const pct = calcUploadPercent(progressEvent);
+                    if (pct !== null) setUploadProgress(pct);
+                },
             });
+            abortRef.current = null;
+            setUploadProgress(100);
             toast('Payment screenshot submitted!', 'success');
             setSelectedFile(null);
             setPreviewUrl(null);
             await fetchTeamStatus();
             if (onUpdate) onUpdate();
         } catch (err) {
-            toast(err.response?.data?.message || 'Upload failed', 'error');
+            abortRef.current = null;
+            if (isCanceledUpload(err)) {
+                setUploadProgress(0);
+                setUploadError('Upload canceled. Your screenshot is still attached — retry whenever you are ready.');
+                toast('Upload canceled', 'info');
+                return;
+            }
+            const msg = err.response?.data?.message || 'Upload failed — check your connection and try again.';
+            setUploadError(msg);
+            toast(msg, 'error');
         } finally {
             setSubmitting(false);
         }
@@ -78,7 +131,7 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                         <h2 className="text-xl font-black text-white tracking-widest leading-none uppercase italic">Team Status</h2>
                         <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-[0.3em] mt-2">Live recruitment & payment tracking</p>
                     </div>
-                    <button onClick={onClose} className="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/5 rounded-2xl transition-all">
+                    <button type="button" onClick={handleClose} aria-label="Close modal" className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/5 rounded-2xl transition-all">
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
                     </button>
                 </div>
@@ -223,28 +276,55 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                                                 className="w-full max-h-48 object-cover rounded-xl border border-indigo-500/30" 
                                                                 alt="Preview" 
                                                             />
-                                                            <button 
-                                                                onClick={() => { setSelectedFile(null); setPreviewUrl(null); }}
-                                                                className="absolute top-2 right-2 w-6 h-6 rounded-full bg-red-500 text-white flex items-center justify-center text-[10px] font-black shadow-lg hover:bg-red-600 active:scale-95 transition-all"
+                                                            <button
+                                                                type="button"
+                                                                aria-label="Remove screenshot"
+                                                                onClick={() => { setSelectedFile(null); setPreviewUrl(null); setUploadError(''); setUploadProgress(0); }}
+                                                                className="absolute top-2 right-2 min-w-[44px] min-h-[44px] rounded-full bg-red-500 text-white flex items-center justify-center text-xs font-black shadow-lg hover:bg-red-600 active:scale-95 transition-all"
                                                             >✕</button>
                                                         </div>
+                                                    )}
+                                                    {fieldErrors.screenshot && (
+                                                        <p id="team-screenshot-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                                            {fieldErrors.screenshot}
+                                                        </p>
                                                     )}
                                                 </div>
                                                 <div className="space-y-3">
                                                     <label className="text-slate-500 text-[9px] font-black uppercase tracking-widest mb-1 block px-1 italic">Transaction Ref No.</label>
-                                                    <input 
-                                                        type="text" 
+                                                    <input
+                                                        type="text"
                                                         placeholder="Enter Txn / Ref No."
                                                         value={paymentRef}
-                                                        onChange={(e) => setPaymentRef(e.target.value)}
-                                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white text-xs outline-none focus:border-indigo-500/50 transition-all font-bold placeholder:text-slate-800 placeholder:font-normal"
+                                                        onChange={(e) => {
+                                                            setPaymentRef(e.target.value);
+                                                            if (fieldErrors.paymentRef) {
+                                                                setFieldErrors((prev) => ({ ...prev, paymentRef: '' }));
+                                                            }
+                                                        }}
+                                                        aria-invalid={Boolean(fieldErrors.paymentRef)}
+                                                        aria-describedby={fieldErrors.paymentRef ? 'team-txn-error' : undefined}
+                                                        className={`w-full bg-black/40 border rounded-xl px-4 py-3 text-white text-xs outline-none transition-all font-bold placeholder:text-slate-800 placeholder:font-normal ${fieldErrors.paymentRef ? 'border-red-500/70 focus:border-red-400' : 'border-white/10 focus:border-indigo-500/50'}`}
                                                     />
+                                                    {fieldErrors.paymentRef && (
+                                                        <p id="team-txn-error" role="alert" className="text-red-400 text-xs font-medium mt-1.5">
+                                                            {fieldErrors.paymentRef}
+                                                        </p>
+                                                    )}
                                                 </div>
                                             </div>
-                                            <button 
+                                            <UploadProgress
+                                                uploading={submitting}
+                                                progress={uploadProgress}
+                                                error={uploadError}
+                                                onCancel={handleCancelUpload}
+                                                onRetry={handlePayment}
+                                                label="Uploading payment proof..."
+                                            />
+                                            <button
                                                 onClick={handlePayment}
-                                                disabled={submitting || !selectedFile || !paymentRef.trim()}
-                                                className="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-[10px] uppercase tracking-[0.2em] shadow-xl shadow-indigo-600/20 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
+                                                disabled={submitting}
+                                                className="w-full min-h-[44px] py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-[10px] uppercase tracking-[0.2em] shadow-xl shadow-indigo-600/20 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
                                             >
                                                 {submitting ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Confirm Payment 💸'}
                                             </button>
@@ -268,13 +348,35 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                             {team.leaderPaymentRef && (
                                                 <div className="space-y-1.5">
                                                     <p className="text-slate-600 text-[7px] font-black uppercase tracking-tighter">Leader Proof {team.leaderTransactionId && <span className="text-indigo-400">({team.leaderTransactionId})</span>}</p>
-                                                    <img src={`${api.defaults.baseURL}${team.leaderPaymentScreenshot}`} className="w-full h-24 object-cover rounded-xl border border-white/5 hover:scale-105 transition-transform cursor-pointer" alt="Leader Proof" onClick={() => window.open(`${api.defaults.baseURL}${team.leaderPaymentScreenshot}`)} />
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            try {
+                                                                const url = await fetchPrivatePaymentProof(`/api/files/payment-proof/team-leader/${team.id}`);
+                                                                window.open(url, '_blank', 'noopener,noreferrer');
+                                                            } catch { toast('Could not load proof', 'error'); }
+                                                        }}
+                                                        className="w-full min-h-[44px] rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 text-[10px] font-bold"
+                                                    >
+                                                        View Leader Proof
+                                                    </button>
                                                 </div>
                                             )}
                                             {team.memberPaymentRefs?.map((m, idx) => (
                                                 <div key={idx} className="space-y-1.5">
                                                     <p className="text-slate-600 text-[7px] font-black uppercase tracking-tighter truncate">{m.name}'s Proof {m.tid && <span className="text-indigo-400">({m.tid})</span>}</p>
-                                                    <img src={`${api.defaults.baseURL}${m.ref}`} className="w-full h-24 object-cover rounded-xl border border-white/5 hover:scale-105 transition-transform cursor-pointer" alt="Member Proof" onClick={() => window.open(`${api.defaults.baseURL}${m.ref}`)} />
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            try {
+                                                                const url = await fetchPrivatePaymentProof(m.ref);
+                                                                window.open(url, '_blank', 'noopener,noreferrer');
+                                                            } catch { toast('Could not load proof', 'error'); }
+                                                        }}
+                                                        className="w-full min-h-[44px] rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 text-[10px] font-bold"
+                                                    >
+                                                        View Proof
+                                                    </button>
                                                 </div>
                                             ))}
                                         </div>

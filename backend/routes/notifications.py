@@ -14,19 +14,28 @@ def notifications_options(path=None):
 @notifications_bp.route('/notifications', methods=['GET'])
 @jwt_required()
 def get_notifications():
+    from utils.pagination import parse_pagination, apply_pagination_headers
+    from flask import make_response
     user = request.user
     user_id = user.id
-    
-    notifications = Notification.query.filter_by(user_id=user_id)\
-        .order_by(Notification.created_at.desc())\
-        .limit(20).all()
-    
+    page, per_page = parse_pagination(default_per_page=20, max_per_page=100)
+
+    base_query = Notification.query.filter_by(user_id=user_id)
+    total = base_query.count()
+    notifications = (
+        base_query.order_by(Notification.created_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
+
     unread_count = Notification.query.filter_by(user_id=user_id, is_read=False).count()
-    
-    return jsonify({
+
+    resp = make_response(jsonify({
         "notifications": [n.to_dict() for n in notifications],
         "unreadCount": unread_count
-    }), 200
+    }), 200)
+    return apply_pagination_headers(resp, total, page, per_page)
 
 @notifications_bp.route('/notifications/<int:notif_id>/read', methods=['POST'])
 @jwt_required()

@@ -26,18 +26,23 @@ def resolve_user(decoded_token):
                 db.session.commit()
 
     if user:
+        # Always reset transient block flags so reused SQLAlchemy identity-map objects
+        # never keep stale blocked state after a college is approved.
+        user._college_blocked = False
+        user._college_status = None
+
         # Safety: if PLATFORM_ADMIN role is held by wrong email, demote in-request
-        # Exception: eit@gmail.com is a COLLEGE_ADMIN, not a PLATFORM_ADMIN
         if user.role == 'PLATFORM_ADMIN' and user.email != PLATFORM_ADMIN_EMAIL:
-            user.role = 'COLLEGE_ADMIN' if user.email == 'eit@gmail.com' else 'STUDENT'
+            user.role = 'STUDENT'
             db.session.commit()
 
-        # Enhanced security check: If College Admin, verify college status
-        if user.role == 'COLLEGE_ADMIN' and user.college:
-            if user.college.status != 'APPROVED':
-                # Store status on user object temporarily for decorators to catch
-                user._college_blocked = True
-                user._college_status = user.college.status
+        # Enforce college status check for BOTH College Admin AND Club Coordinator
+        if user.role in ('COLLEGE_ADMIN', 'CLUB_COORDINATOR'):
+            college = user.college or (user.club.college if user.club else None)
+            if college:
+                user._college_status = college.status
+                if college.status != 'APPROVED':
+                    user._college_blocked = True
     return user
 
 def firebase_token_required():
@@ -53,7 +58,7 @@ def firebase_token_required():
         return wrapper
     return decorator
 
-def jwt_required():
+def jwt_required(allow_blocked_college=False):
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
@@ -63,8 +68,8 @@ def jwt_required():
                 if not user:
                     return jsonify({'error': 'Please register yourself first.'}), 404
                 
-                # Enforce college status check in jwt_required
-                if getattr(user, '_college_blocked', False):
+                # Enforce college status check in jwt_required (unless explicitly allowed for /api/auth/me)
+                if not allow_blocked_college and getattr(user, '_college_blocked', False):
                     return jsonify({
                         'blocked': True, 
                         'reason': user._college_status, 
