@@ -1,11 +1,12 @@
 import { useEffect, lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import LoadingSpinner from './components/LoadingSpinner';
 import { initGlobalErrorHandlers } from './services/errorReporter';
 import { lazyLoadWithRetry } from './utils/lazyWithRetry';
+import { getScrollAction, loadScrollPosition, saveScrollPosition } from './utils/scrollBehavior';
 import Navbar from './components/Navbar';
 import axios from 'axios';
 
@@ -96,6 +97,32 @@ function TelemetryWatcher() {
   return null;
 }
 
+function ScrollManager() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const scrollKey = location.key || location.pathname;
+
+  useEffect(() => {
+    const save = () => saveScrollPosition(scrollKey, window.scrollY);
+    window.addEventListener('scroll', save, { passive: true });
+    return () => {
+      save();
+      window.removeEventListener('scroll', save);
+    };
+  }, [scrollKey]);
+
+  useEffect(() => {
+    const savedY = loadScrollPosition(scrollKey);
+    const action = getScrollAction({ navigationType, savedY });
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: action.y, left: 0, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [scrollKey, navigationType]);
+
+  return null;
+}
+
 function PageTransitionWrapper({ children }) {
   const { pathname } = useLocation();
   return (
@@ -125,6 +152,7 @@ function App() {
     <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <div className="min-h-screen flex flex-col bg-[#0f172a]">
         <TelemetryWatcher />
+        <ScrollManager />
         <Navbar />
 
 
