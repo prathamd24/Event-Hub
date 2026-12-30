@@ -487,6 +487,11 @@ def confirm_team_payment(team_id):
                 return jsonify({"message": "Registration is already complete"}), 400
             return jsonify({"message": f"Cannot pay at this stage (Status: {team.status})"}), 400
             
+        if is_leader and team.leader_payment_status in ['PAID', 'FREE']:
+            return jsonify({"message": "Your payment is already verified"}), 409
+        if member_rec and member_rec.payment_status in ['PAID', 'FREE']:
+            return jsonify({"message": "Your payment is already verified"}), 409
+
         # HANDLE DUAL VERIFICATION (SCREENSHOT + REF NO)
         if 'screenshot' not in request.files:
             return jsonify({"message": "Payment screenshot is required"}), 400

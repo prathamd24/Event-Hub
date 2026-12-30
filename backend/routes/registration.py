@@ -4,6 +4,7 @@ from models import Event, EventRegistration, User
 from utils.logging_utils import log_activity, logger
 from utils.file_upload import save_upload as save_file
 from extensions import db
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date
 import json
 
@@ -163,7 +164,17 @@ def submit_payment(event_id):
         details=f"{getattr(request, 'user', User.query.get(student_id)).name} submitted payment for '{event.title}'"
     )
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing = EventRegistration.query.filter_by(
+            event_id=event_id, student_id=student_id
+        ).first()
+        return jsonify({
+            "message": "Already submitted",
+            "registration": existing.to_dict() if existing else None
+        }), 409
 
     return jsonify({
         "message": "Payment submitted and registration confirmed!",
