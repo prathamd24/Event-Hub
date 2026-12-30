@@ -79,6 +79,7 @@ import Invites from './pages/student/Invites';
 import ToastContainer from './components/Toast';
 import PushNotificationPrompt from './components/PushNotificationPrompt';
 import CookieBanner from './components/CookieBanner';
+import IdleGuard from './components/IdleGuard';
 import { useTelemetry } from './hooks/useTelemetry';
 
 function TelemetryWatcher() {
@@ -185,6 +186,7 @@ function App() {
 
         <PushNotificationPrompt />
         <ToastContainer />
+        <IdleGuard />
         <CookieBanner />
       </div>
     </Router>
