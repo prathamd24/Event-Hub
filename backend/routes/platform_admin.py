@@ -146,44 +146,84 @@ def create_college():
 
     return jsonify({'message': 'College created', 'college': college.to_dict()}), 201
 
+VALID_COLLEGE_STATUSES = {'PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED'}
+
+
+def apply_college_status(college, new_status):
+    """
+    Single source of truth for college status transitions used by Approve,
+    Reject, Suspend, and God Mode college edit.
+
+    We intentionally do NOT mutate user.is_active on suspend/reject/approve:
+    - Access for COLLEGE_ADMIN and CLUB_COORDINATOR is enforced dynamically
+      from college.status in auth_middleware.py.
+    - User has no deactivation_reason column, so an existing is_active=False
+      cannot be safely distinguished from a manual account ban. When approving,
+      we report adminStillInactive=True instead of silently re-enabling.
+    """
+    if new_status not in VALID_COLLEGE_STATUSES:
+        raise ValueError(f"Invalid college status. Must be one of: {', '.join(sorted(VALID_COLLEGE_STATUSES))}")
+
+    college.status = new_status
+    warning = None
+    admin_still_inactive = False
+
+    if new_status == 'APPROVED':
+        college.is_verified = True
+        # Link students who registered with this college name manually
+        manual_students = User.query.filter(
+            User.role == "STUDENT",
+            User.college_id == None,
+            User.college_name_manual.ilike(f"%{college.name}%")
+        ).all()
+        for student in manual_students:
+            student.college_id = college.id
+            student.college_name_manual = None
+
+        if college.admin and not college.admin.is_active:
+            admin_still_inactive = True
+            warning = (
+                "College approved, but its admin account is still marked inactive. "
+                "Because the database cannot tell whether it was disabled by a past "
+                "suspension or manually, please re-activate it in the Users tab if appropriate."
+            )
+    elif new_status in ('REJECTED', 'PENDING'):
+        college.is_verified = False
+
+    from utils.cache import response_cache
+    response_cache.clear()
+
+    return {
+        'adminStillInactive': admin_still_inactive,
+        'warning': warning,
+    }
+
+
 @platform_admin_bp.route('/colleges/<int:college_id>/approve', methods=['PUT'])
 @role_required('PLATFORM_ADMIN')
 def approve_college(college_id):
     college = College.query.get_or_404(college_id)
-    college.status = 'APPROVED'
-    college.is_verified = True
-    
-    # Link students who registered with this college name manually
-    from sqlalchemy import func
-    manual_students = User.query.filter(
-        User.role == "STUDENT",
-        User.college_id == None,
-        User.college_name_manual.ilike(f"%{college.name}%")
-    ).all()
-
-    for student in manual_students:
-        student.college_id = college.id
-        student.college_name_manual = None # clean up
-        
+    meta = apply_college_status(college, 'APPROVED')
     db.session.commit()
-    return jsonify({'message': 'College approved and students linked', 'college': college.to_dict()}), 200
+    payload = {'message': 'College approved and students linked', 'college': college.to_dict()}
+    if meta['adminStillInactive']:
+        payload['adminStillInactive'] = True
+        payload['warning'] = meta['warning']
+    return jsonify(payload), 200
 
 @platform_admin_bp.route('/colleges/<int:college_id>/reject', methods=['PUT'])
 @role_required('PLATFORM_ADMIN')
 def reject_college(college_id):
     college = College.query.get_or_404(college_id)
-    college.status = 'REJECTED'
-    college.is_verified = False
+    apply_college_status(college, 'REJECTED')
     db.session.commit()
-    return jsonify({'message': 'College rejected'}), 200
+    return jsonify({'message': 'College rejected', 'college': college.to_dict()}), 200
 
 @platform_admin_bp.route('/colleges/<int:college_id>/suspend', methods=['PUT'])
 @role_required('PLATFORM_ADMIN')
 def suspend_college(college_id):
     college = College.query.get_or_404(college_id)
-    college.status = 'SUSPENDED'
-    if college.admin:
-        college.admin.is_active = False
+    apply_college_status(college, 'SUSPENDED')
     db.session.commit()
     return jsonify({'message': 'College suspended', 'college': college.to_dict()}), 200
 
