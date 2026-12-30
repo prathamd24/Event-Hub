@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import EventCard from '../components/EventCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import RegisterEventModal from '../components/modals/RegisterEventModal';
@@ -13,6 +14,7 @@ export default function EventsPage() {
     const [loading, setLoading] = useState(true);
     const [categories, setCategories] = useState(['Technical', 'Sports', 'Cultural', 'Literary', 'Management', 'Alumni']);
     const [search, setSearch] = useState('');
+    const debouncedSearch = useDebouncedValue(search, 300);
     const [category, setCategory] = useState('');
     const [myRegistrations, setMyRegistrations] = useState([]);
     const [selectedEvent, setSelectedEvent] = useState(null);
@@ -118,9 +120,10 @@ export default function EventsPage() {
     }, [user, authLoading]);
 
     const filtered = events.filter(e => {
-        const matchSearch = e.title.toLowerCase().includes(search.toLowerCase()) ||
-            (e.venue || '').toLowerCase().includes(search.toLowerCase()) ||
-            (e.collegeName || '').toLowerCase().includes(search.toLowerCase());
+        const q = debouncedSearch.toLowerCase();
+        const matchSearch = e.title.toLowerCase().includes(q) ||
+            (e.venue || '').toLowerCase().includes(q) ||
+            (e.collegeName || '').toLowerCase().includes(q);
         const matchCategory = !category || e.category === category;
         return matchSearch && matchCategory;
     });

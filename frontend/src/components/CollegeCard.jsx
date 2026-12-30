@@ -15,7 +15,11 @@ const CollegeCard = ({ college }) => {
                 {college.bannerUrl && (
                     <img
                         src={`${BASE}${college.bannerUrl}`}
-                        alt="banner"
+                        loading="lazy"
+                        decoding="async"
+                        width="400"
+                        height="192"
+                        alt={`${college.name || 'College'} banner`}
                         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                         onError={e => e.target.style.display = 'none'}
                     />
@@ -33,7 +37,7 @@ const CollegeCard = ({ college }) => {
                     <div className="absolute inset-0 bg-indigo-500/20 blur-2xl rounded-full scale-150 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
                     <div className="w-24 h-24 rounded-[1.8rem] border-[4px] border-[#0f172a] overflow-hidden bg-white flex items-center justify-center shadow-2xl relative z-10 group-hover:scale-105 transition-transform duration-500">
                         {college.logoUrl ? (
-                            <img src={`${BASE}${college.logoUrl}`} alt="logo" className="w-full h-full object-contain p-2" />
+                            <img src={`${BASE}${college.logoUrl}`} loading="lazy" decoding="async" width="96" height="96" alt={`${college.name || 'College'} logo`} className="w-full h-full object-contain p-2" />
                         ) : (
                             <div className="w-full h-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
                                 <span className="text-white font-display font-black text-4xl">{college.name?.charAt(0).toUpperCase()}</span>

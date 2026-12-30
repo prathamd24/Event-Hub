@@ -78,5 +78,24 @@ def save_file(file, folder: str) -> str | None:
     full_path = os.path.join(full_dir, unique_filename)
 
     file.save(full_path)
+
+    # Generate a resized WebP display copy alongside the untouched original.
+    if ext in {'png', 'jpg', 'jpeg'}:
+        try:
+            from PIL import Image
+            webp_filename = f"{uuid.uuid4().hex}"  # unused; keep same stem
+            stem = unique_filename.rsplit('.', 1)[0]
+            webp_path = os.path.join(full_dir, f"{stem}.webp")
+            with Image.open(full_path) as img:
+                img.load()
+                if img.width > 1280:
+                    ratio = 1280 / float(img.width)
+                    img = img.resize((1280, max(1, int(img.height * ratio))), Image.LANCZOS)
+                if img.mode not in ("RGB", "RGBA"):
+                    img = img.convert("RGB")
+                img.save(webp_path, "WEBP", quality=80, method=4)
+        except Exception:
+            pass  # Original is already saved safely
+
     return f"/uploads/{folder}/{unique_filename}"
 

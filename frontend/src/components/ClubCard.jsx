@@ -37,8 +37,12 @@ const ClubCard = ({ club }) => {
                 {club.coverUrl && (
                     <img
                         src={`${BASE}${club.coverUrl}`}
+                        loading="lazy"
+                        decoding="async"
+                        width="400"
+                        height="96"
                         className="w-full h-full object-cover opacity-40 transition-transform duration-500 group-hover:scale-105"
-                        alt="cover"
+                        alt={`${club.name || 'Club'} cover`}
                         onError={e => e.target.style.display = 'none'}
                     />
                 )}
@@ -52,7 +56,7 @@ const ClubCard = ({ club }) => {
             <div className="flex items-center px-4 pt-3 pb-1 gap-3">
                 <div className={`w-12 h-12 rounded-xl border-2 border-slate-700 overflow-hidden ${accent} flex items-center justify-center shadow-md flex-shrink-0`}>
                     {club.logoUrl ? (
-                        <img src={`${BASE}${club.logoUrl}`} className="w-full h-full object-cover" alt="logo" onError={e => e.target.style.display = 'none'} />
+                        <img src={`${BASE}${club.logoUrl}`} loading="lazy" decoding="async" width="48" height="48" className="w-full h-full object-cover" alt={`${club.name || 'Club'} logo`} onError={e => e.target.style.display = 'none'} />
                     ) : (
                         <span className="text-white font-bold text-base">{club.name?.charAt(0)}</span>
                     )}

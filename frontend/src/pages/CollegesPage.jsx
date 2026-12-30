@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import CollegeCard from '../components/CollegeCard';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 const CollegesPage = () => {
     const [colleges, setColleges] = useState([]);
     const [search, setSearch] = useState('');
+    const debouncedSearch = useDebouncedValue(search, 300);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -14,8 +16,8 @@ const CollegesPage = () => {
     }, []);
 
     const filtered = colleges.filter(c =>
-        c.name.toLowerCase().includes(search.toLowerCase()) ||
-        c.location?.toLowerCase().includes(search.toLowerCase())
+        c.name.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
+        c.location?.toLowerCase().includes(debouncedSearch.toLowerCase())
     );
 
     return (

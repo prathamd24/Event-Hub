@@ -481,6 +481,36 @@ def create_app():
             response_cache.invalidate_public_caches()
         return response
 
+    # ── Gzip compression fallback (if host didn't compress JSON/text) ──────
+    @app.after_request
+    def _gzip_compress(response):
+        import gzip as _gzip
+        from flask import request as _req
+        if (
+            response.direct_passthrough
+            or response.status_code < 200
+            or response.status_code >= 300
+            or "Content-Encoding" in response.headers
+            or "gzip" not in _req.headers.get("Accept-Encoding", "").lower()
+        ):
+            return response
+        ctype = response.content_type or ""
+        if not any(t in ctype for t in ("application/json", "text/", "javascript", "xml")):
+            return response
+        body = response.get_data()
+        if len(body) < 512:
+            return response
+        compressed = _gzip.compress(body, compresslevel=6)
+        if len(compressed) >= len(body):
+            return response
+        response.set_data(compressed)
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Length"] = str(len(compressed))
+        vary = response.headers.get("Vary", "")
+        if "accept-encoding" not in vary.lower():
+            response.headers["Vary"] = f"{vary}, Accept-Encoding".strip(", ")
+        return response
+
     # ── CORS — restrict to known origins only ──────────────────────────────
     allowed_origins = [
         "https://event-hub-8fe51.web.app",
@@ -550,10 +580,22 @@ def create_app():
 
     @app.route('/uploads/<path:filename>')
     def uploaded_file(filename):
-        return send_from_directory(
-            os.path.join(app.root_path, app.config['UPLOAD_FOLDER']),
-            filename
-        )
+        from flask import request as _req
+        upload_root = os.path.join(app.root_path, app.config['UPLOAD_FOLDER'])
+        accept = _req.headers.get('Accept', '')
+        if (
+            'image/webp' in accept
+            and _req.args.get('original') != '1'
+            and filename.lower().endswith(('.png', '.jpg', '.jpeg'))
+        ):
+            webp_rel = filename.rsplit('.', 1)[0] + '.webp'
+            abs_root = os.path.abspath(upload_root)
+            abs_webp = os.path.abspath(os.path.join(abs_root, webp_rel))
+            if abs_webp.startswith(abs_root + os.sep) and os.path.isfile(abs_webp):
+                resp = send_from_directory(upload_root, webp_rel)
+                resp.headers['Vary'] = 'Accept'
+                return resp
+        return send_from_directory(upload_root, filename)
 
     # Manual trigger (PLATFORM_ADMIN only)
     @app.route("/api/admin/sync-event-statuses", methods=["POST"])

@@ -104,6 +104,20 @@ def delete_from_cloudinary(public_id: str) -> bool:
         return False
 
 
+def get_optimized_cloudinary_url(url: str, width: int | None = None) -> str:
+    """
+    Transform a Cloudinary URL to serve WebP/AVIF automatically at display size
+    while keeping the original untouched in Cloudinary.
+    """
+    if not url or "res.cloudinary.com" not in url or "/upload/" not in url:
+        return url
+    transforms = ["f_auto", "q_auto"]
+    if width and width > 0:
+        transforms.append(f"w_{int(width)}",)
+        transforms.append("c_limit")
+    return url.replace("/upload/", f"/upload/{','.join(transforms)}/", 1)
+
+
 def smart_upload(file, folder: str) -> str | None:
     """
     Tries Cloudinary first. Falls back to local disk if Cloudinary is not configured.
