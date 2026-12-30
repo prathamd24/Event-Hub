@@ -21,8 +21,9 @@ SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD', '') # User needs to set this
 
 def send_otp_email(email, code):
     if not SMTP_EMAIL or not SMTP_PASSWORD:
-        print(f"DEBUG: OTP for {email} is {code} (SMTP not configured)")
-        return True # Return true so developer can test via console logs
+        logger.warning("otp_smtp_not_configured")
+        # Never print OTP codes or email addresses to logs.
+        return os.environ.get('FLASK_ENV') in ('development', 'testing')
 
     try:
         msg = MIMEMultipart()
@@ -44,14 +45,13 @@ def send_otp_email(email, code):
         """
         msg.attach(MIMEText(body, 'html'))
 
-        server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
-        server.starttls()
-        server.login(SMTP_EMAIL, SMTP_PASSWORD)
-        server.send_message(msg)
-        server.quit()
+        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=10) as server:
+            server.starttls()
+            server.login(SMTP_EMAIL, SMTP_PASSWORD)
+            server.send_message(msg)
         return True
     except Exception as e:
-        print(f"Failed to send email: {e}")
+        logger.error("otp_email_send_failed", error=str(e))
         return False
 
 @otp_bp.route('/send-email', methods=['POST'])

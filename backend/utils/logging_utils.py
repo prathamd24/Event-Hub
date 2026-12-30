@@ -14,9 +14,44 @@ Usage (activity log — unchanged):
 """
 
 import json
+import re
 import time
 import traceback
+import uuid
 from datetime import datetime, timezone
+
+_SENSITIVE_KEY_RE = re.compile(
+    r'(password|passwd|secret|token|authorization|cookie|otp|email|phone|'
+    r'upi_id|payment_ref|api_key|firebase_uid|credential|ssn|ip_address)',
+    re.IGNORECASE,
+)
+_BEARER_RE = re.compile(r'Bearer\s+[A-Za-z0-9\-_\.=]+', re.IGNORECASE)
+_EMAIL_RE = re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
+_REQ_ID_RE = re.compile(r'^[A-Za-z0-9\-_]{1,64}$')
+
+
+def _redact(value, key: str = ""):
+    if key and _SENSITIVE_KEY_RE.search(key):
+        return "[REDACTED]"
+    if isinstance(value, dict):
+        return {k: _redact(v, str(k)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact(v) for v in value]
+    if isinstance(value, str):
+        s = _BEARER_RE.sub("Bearer [REDACTED]", value)
+        s = _EMAIL_RE.sub("[REDACTED_EMAIL]", s)
+        return s
+    return value
+
+
+def get_request_id() -> str | None:
+    try:
+        import flask
+        if flask.has_request_context():
+            return getattr(flask.g, "_request_id", None)
+    except Exception:
+        pass
+    return None
 
 
 # ── Structured JSON Logger ──────────────────────────────────────────────────
@@ -25,18 +60,20 @@ class _StructuredLogger:
     """
     Minimal structured logger that emits newline-delimited JSON to stdout.
     No external dependencies — uses only the standard library.
-
-    Each line looks like:
-        {"ts":"2026-10-09T12:00:00Z","level":"INFO","msg":"event_registered","user_id":42}
+    Automatically attaches request_id and redacts secrets/personal data.
     """
 
     def _emit(self, level: str, msg: str, **kwargs):
         record = {
             "ts":    datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "level": level,
-            "msg":   msg,
+            "msg":   _redact(msg),
         }
-        record.update(kwargs)
+        req_id = get_request_id()
+        if req_id and "request_id" not in kwargs:
+            record["request_id"] = req_id
+        for k, v in kwargs.items():
+            record[k] = _redact(v, k)
         print(json.dumps(record, default=str), flush=True)
 
     def info(self, msg: str, **kwargs):
@@ -60,29 +97,42 @@ logger = _StructuredLogger()
 
 def log_request_start():
     """
-    Call at the start of a request to record a start timestamp on flask.g.
+    Call at the start of a request to assign a request ID and start timer.
     Register with: app.before_request(log_request_start)
     """
     import flask
     flask.g._req_start = time.perf_counter()
+    incoming = flask.request.headers.get("X-Request-ID", "")
+    flask.g._request_id = incoming if _REQ_ID_RE.match(incoming) else uuid.uuid4().hex
 
 
 def log_request_end(response):
     """
-    Call at the end of a request to emit a structured access log line.
+    Call at the end of a request to emit a structured access log line
+    (no passwords, tokens, emails, or raw client IPs).
     Register with: app.after_request(log_request_end)
     """
     import flask
     start = getattr(flask.g, '_req_start', None)
     duration_ms = round((time.perf_counter() - start) * 1000, 2) if start else None
+    req_id = getattr(flask.g, '_request_id', None)
+    if req_id:
+        response.headers["X-Request-ID"] = req_id
+
+    route_pattern = flask.request.url_rule.rule if flask.request.url_rule else flask.request.path
+    if duration_ms is not None:
+        try:
+            from utils.metrics import latency_tracker
+            latency_tracker.record(f"{flask.request.method} {route_pattern}", duration_ms)
+        except Exception:
+            pass
 
     logger.info(
         "http_request",
         method=flask.request.method,
-        path=flask.request.path,
+        path=route_pattern,
         status=response.status_code,
         duration_ms=duration_ms,
-        ip=flask.request.remote_addr,
     )
     return response
 
