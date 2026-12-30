@@ -1,12 +1,19 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isCollegeBlockedUser, isStaffDashboardPath } from '../utils/collegeAccess';
 
 const ProtectedRoute = ({ children, allowedRoles, requireSC = false }) => {
     const { user, scClub, loading } = useAuth();
+    const { pathname } = useLocation();
 
     if (loading) return <div className="p-8 text-center text-slate-400">Loading...</div>;
 
     if (!user) return <Navigate to="/login" replace />;
+
+    // Enforce college status gate for College Admin AND Club Coordinator dashboards
+    if (isCollegeBlockedUser(user) && isStaffDashboardPath(pathname)) {
+        return <Navigate to="/college-blocked" replace />;
+    }
 
     // Enforce role-based access
     if (allowedRoles && !allowedRoles.includes(user.role)) {

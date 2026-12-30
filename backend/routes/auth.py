@@ -53,6 +53,15 @@ def google_login():
         if not user.is_active:
             return jsonify({'message': 'Account has been deactivated'}), 403
 
+        if user.role in ('COLLEGE_ADMIN', 'CLUB_COORDINATOR'):
+            college = user.college or (user.club.college if user.club else None)
+            if college and college.status != 'APPROVED':
+                return jsonify({
+                    'blocked': True,
+                    'reason': college.status,
+                    'message': f'College {college.status.lower()}.'
+                }), 403
+
         # We don't generate our own JWTs anymore, just return user JSON
         # The frontend will use Firebase auth token header automatically
         is_new_user = (user.college_id is None)
@@ -86,13 +95,14 @@ def login():
     if not user.is_active:
         return jsonify({'message': 'Your account has been deactivated.'}), 403
 
-    if user.role == 'COLLEGE_ADMIN' and user.college:
-        if user.college.status == 'PENDING':
-            return jsonify({'blocked': True, 'reason': 'PENDING', 'message': 'College under review.'}), 403
-        if user.college.status == 'REJECTED':
-            return jsonify({'blocked': True, 'reason': 'REJECTED', 'message': 'College rejected.'}), 403
-        if user.college.status == 'SUSPENDED':
-            return jsonify({'blocked': True, 'reason': 'SUSPENDED', 'message': 'College suspended.'}), 403
+    if user.role in ('COLLEGE_ADMIN', 'CLUB_COORDINATOR'):
+        college = user.college or (user.club.college if user.club else None)
+        if college and college.status != 'APPROVED':
+            return jsonify({
+                'blocked': True,
+                'reason': college.status,
+                'message': f'College {college.status.lower()}.'
+            }), 403
 
     return jsonify({
         'user': user.to_dict()
@@ -271,10 +281,21 @@ def register_college():
     return jsonify({'message': 'College registration submitted for approval'}), 201
 
 @auth_bp.route('/me', methods=['GET'])
-@jwt_required()
+@jwt_required(allow_blocked_college=True)
 def me():
-    # User is already resolved by jwt_required
-    return jsonify(request.user.to_dict()), 200
+    # Return the real server-side college status so blocked CA/CC can browse public pages,
+    # see their real status page without reload loops, and log out cleanly.
+    user = request.user
+    data = user.to_dict()
+    if user.role in ('COLLEGE_ADMIN', 'CLUB_COORDINATOR'):
+        college = user.college or (user.club.college if user.club else None)
+        status = college.status if college else None
+        data['collegeStatus'] = status
+        data['collegeBlocked'] = bool(status and status != 'APPROVED')
+    else:
+        data['collegeStatus'] = user.college.status if user.college else None
+        data['collegeBlocked'] = False
+    return jsonify(data), 200
 
 
 @auth_bp.route('/detect-college', methods=['GET'])

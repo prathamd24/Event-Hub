@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { auth } from '../firebase';
 import { BACKEND_URL } from '../config';
+import { isStaffDashboardPath } from '../utils/collegeAccess';
 
 const api = axios.create({
     baseURL: BACKEND_URL,
@@ -42,10 +43,10 @@ api.interceptors.response.use(
                 }
             }
         } else if (error.response?.status === 403 && error.response.data?.blocked) {
-            // If the backend says the college is blocked/pending, force redirect
-            const { reason, message } = error.response.data;
-            if (window.location.pathname !== '/college-blocked') {
-                window.location.href = `/college-blocked?reason=${reason}&message=${encodeURIComponent(message)}`;
+            // Only redirect when actively on a staff dashboard — never loop on /college-blocked
+            // and never pull users off public pages (Home, Colleges, Events, Search, etc.).
+            if (isStaffDashboardPath(window.location.pathname)) {
+                window.location.href = '/college-blocked';
             }
         }
         return Promise.reject(error);
