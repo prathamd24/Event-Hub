@@ -32,6 +32,19 @@ class Config:
     SQLALCHEMY_DATABASE_URI = _db_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
+    # Timeouts & connection health (Postgres only; SQLite rejects Postgres options)
+    if _db_url.startswith("postgresql://"):
+        SQLALCHEMY_ENGINE_OPTIONS = {
+            "pool_pre_ping": True,
+            "pool_recycle": 300,
+            "connect_args": {
+                "connect_timeout": 10,
+                "options": "-c statement_timeout=10000",
+            },
+        }
+    else:
+        SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}
+
     # ── Auth ────────────────────────────────────────────────────────────────
     # NEVER leave this as a hardcoded string in production.
     JWT_SECRET_KEY = _require_env(

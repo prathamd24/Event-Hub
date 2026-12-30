@@ -83,6 +83,7 @@ def upload_to_cloudinary(file_or_path, folder: str = "eventhub/uploads") -> str 
             use_filename=False,             # always generate a unique name
             unique_filename=True,
             overwrite=False,
+            timeout=15,
         )
         return result.get("secure_url")
     except Exception as e:
