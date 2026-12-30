@@ -36,13 +36,27 @@ class Config:
 
     # Timeouts & connection health (Postgres only; SQLite rejects Postgres options)
     if _db_url.startswith("postgresql"):
+        from urllib.parse import urlparse
+        parsed = urlparse(_db_url)
+        host = (parsed.hostname or "").lower()
+        connect_args = {"connect_timeout": 10}
+
+        if host.endswith(".neon.tech"):
+            # Neon requires SNI or an explicit endpoint=<id> startup option on older libpq.
+            # Passing connect_args["options"] overrides any URL ?options= param, and Neon's
+            # PgBouncer pooler (-pooler) rejects startup -c statement_timeout=.
+            endpoint_id = host.split(".", 1)[0].removesuffix("-pooler")
+            if "-pooler" in host.split(".", 1)[0]:
+                connect_args["options"] = f"endpoint={endpoint_id}"
+            else:
+                connect_args["options"] = f"endpoint={endpoint_id} -c statement_timeout=10000"
+        else:
+            connect_args["options"] = "-c statement_timeout=10000"
+
         SQLALCHEMY_ENGINE_OPTIONS = {
             "pool_pre_ping": True,
             "pool_recycle": 300,
-            "connect_args": {
-                "connect_timeout": 10,
-                "options": "-c statement_timeout=10000",
-            },
+            "connect_args": connect_args,
         }
     else:
         SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}
