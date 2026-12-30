@@ -1,15 +1,20 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
 import { toast } from '../Toast';
 import { fetchPrivatePaymentProof } from '../../utils/media';
+import UploadProgress from '../UploadProgress';
+import { calcUploadPercent, isCanceledUpload } from '../../utils/uploadProgress';
 
 export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
     const [team, setTeam] = useState(null);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
+    const [uploadProgress, setUploadProgress] = useState(0);
+    const [uploadError, setUploadError] = useState('');
     const [selectedFile, setSelectedFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
     const [paymentRef, setPaymentRef] = useState('');
+    const abortRef = useRef(null);
 
     useEffect(() => {
         if (isOpen && teamId) {
@@ -30,10 +35,27 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
         }
     };
 
+    const handleClose = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+        onClose();
+    };
+
+    const handleCancelUpload = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+    };
+
     const handleFileSelect = (e) => {
         const file = e.target.files[0];
         if (file) {
             setSelectedFile(file);
+            setUploadError('');
+            setUploadProgress(0);
             const reader = new FileReader();
             reader.onloadend = () => setPreviewUrl(reader.result);
             reader.readAsDataURL(file);
@@ -45,21 +67,41 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
             return;
         }
         setSubmitting(true);
+        setUploadError('');
+        setUploadProgress(0);
+        const controller = new AbortController();
+        abortRef.current = controller;
         const formData = new FormData();
         formData.append('screenshot', selectedFile);
         formData.append('paymentRef', paymentRef);
 
         try {
             await api.post(`/api/team/${teamId}/confirm-payment`, formData, {
-                headers: { 'Content-Type': 'multipart/form-data' }
+                headers: { 'Content-Type': 'multipart/form-data' },
+                signal: controller.signal,
+                onUploadProgress: (progressEvent) => {
+                    const pct = calcUploadPercent(progressEvent);
+                    if (pct !== null) setUploadProgress(pct);
+                },
             });
+            abortRef.current = null;
+            setUploadProgress(100);
             toast('Payment screenshot submitted!', 'success');
             setSelectedFile(null);
             setPreviewUrl(null);
             await fetchTeamStatus();
             if (onUpdate) onUpdate();
         } catch (err) {
-            toast(err.response?.data?.message || 'Upload failed', 'error');
+            abortRef.current = null;
+            if (isCanceledUpload(err)) {
+                setUploadProgress(0);
+                setUploadError('Upload canceled. Your screenshot is still attached — retry whenever you are ready.');
+                toast('Upload canceled', 'info');
+                return;
+            }
+            const msg = err.response?.data?.message || 'Upload failed — check your connection and try again.';
+            setUploadError(msg);
+            toast(msg, 'error');
         } finally {
             setSubmitting(false);
         }
@@ -79,7 +121,7 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                         <h2 className="text-xl font-black text-white tracking-widest leading-none uppercase italic">Team Status</h2>
                         <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-[0.3em] mt-2">Live recruitment & payment tracking</p>
                     </div>
-                    <button onClick={onClose} className="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/5 rounded-2xl transition-all">
+                    <button type="button" onClick={handleClose} aria-label="Close modal" className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/5 rounded-2xl transition-all">
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
                     </button>
                 </div>
@@ -224,9 +266,11 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                                                 className="w-full max-h-48 object-cover rounded-xl border border-indigo-500/30" 
                                                                 alt="Preview" 
                                                             />
-                                                            <button 
-                                                                onClick={() => { setSelectedFile(null); setPreviewUrl(null); }}
-                                                                className="absolute top-2 right-2 w-6 h-6 rounded-full bg-red-500 text-white flex items-center justify-center text-[10px] font-black shadow-lg hover:bg-red-600 active:scale-95 transition-all"
+                                                            <button
+                                                                type="button"
+                                                                aria-label="Remove screenshot"
+                                                                onClick={() => { setSelectedFile(null); setPreviewUrl(null); setUploadError(''); setUploadProgress(0); }}
+                                                                className="absolute top-2 right-2 min-w-[44px] min-h-[44px] rounded-full bg-red-500 text-white flex items-center justify-center text-xs font-black shadow-lg hover:bg-red-600 active:scale-95 transition-all"
                                                             >✕</button>
                                                         </div>
                                                     )}
@@ -242,10 +286,18 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                                     />
                                                 </div>
                                             </div>
-                                            <button 
+                                            <UploadProgress
+                                                uploading={submitting}
+                                                progress={uploadProgress}
+                                                error={uploadError}
+                                                onCancel={handleCancelUpload}
+                                                onRetry={handlePayment}
+                                                label="Uploading payment proof..."
+                                            />
+                                            <button
                                                 onClick={handlePayment}
                                                 disabled={submitting || !selectedFile || !paymentRef.trim()}
-                                                className="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-[10px] uppercase tracking-[0.2em] shadow-xl shadow-indigo-600/20 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
+                                                className="w-full min-h-[44px] py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-[10px] uppercase tracking-[0.2em] shadow-xl shadow-indigo-600/20 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
                                             >
                                                 {submitting ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Confirm Payment 💸'}
                                             </button>
