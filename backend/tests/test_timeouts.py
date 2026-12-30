@@ -27,26 +27,29 @@ class TestTimeoutsConfig(unittest.TestCase):
                 self.assertEqual(opts["connect_args"]["connect_timeout"], 10)
                 self.assertIn("statement_timeout=10000", opts["connect_args"]["options"])
 
-        # Neon pooled host: must set endpoint=<id> (without -pooler) and omit startup statement_timeout
-        with patch.dict(os.environ, {
-            "DATABASE_URL": "postgresql://u:p@ep-sample-1234-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
-            "JWT_SECRET_KEY": "test-secret",
-            "FLASK_ENV": "testing",
-        }):
-            reloaded = importlib.reload(config)
-            opts = reloaded.Config.SQLALCHEMY_ENGINE_OPTIONS
-            self.assertEqual(opts["connect_args"]["connect_timeout"], 10)
-            self.assertEqual(opts["connect_args"]["options"], "endpoint=ep-sample-1234")
+        # Neon hosts: must NOT set connect_args["options"] (breaks SNI / pooler / URL options)
+        for neon_url in (
+            "postgresql://u:p@ep-sample-1234-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
+            "postgresql://u:p@ep-sample-1234.us-east-1.aws.neon.tech/neondb?sslmode=require",
+        ):
+            with patch.dict(os.environ, {
+                "DATABASE_URL": neon_url,
+                "JWT_SECRET_KEY": "test-secret",
+                "FLASK_ENV": "testing",
+            }):
+                reloaded = importlib.reload(config)
+                opts = reloaded.Config.SQLALCHEMY_ENGINE_OPTIONS
+                self.assertEqual(opts["connect_args"]["connect_timeout"], 10)
+                self.assertNotIn("options", opts["connect_args"])
 
-        # Neon direct host: sets both endpoint=<id> and statement_timeout
+        # URL already containing options=: must NOT override it with connect_args["options"]
         with patch.dict(os.environ, {
-            "DATABASE_URL": "postgresql://u:p@ep-sample-1234.us-east-1.aws.neon.tech/neondb?sslmode=require",
+            "DATABASE_URL": "postgresql://u:p@db.example.com/neondb?options=endpoint%3Dep-test",
             "JWT_SECRET_KEY": "test-secret",
             "FLASK_ENV": "testing",
         }):
             reloaded = importlib.reload(config)
-            opts = reloaded.Config.SQLALCHEMY_ENGINE_OPTIONS
-            self.assertEqual(opts["connect_args"]["options"], "endpoint=ep-sample-1234 -c statement_timeout=10000")
+            self.assertNotIn("options", reloaded.Config.SQLALCHEMY_ENGINE_OPTIONS["connect_args"])
 
         # Restore SQLite test env cleanly
         with patch.dict(os.environ, {
