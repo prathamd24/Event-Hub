@@ -138,6 +138,32 @@ def ingest_event():
     return jsonify({'ok': True}), 201
 
 
+@telemetry_bp.route('/client-error', methods=['POST'])
+def report_client_error():
+    """Accept non-personal browser crash reports and emit structured JSON logs."""
+    from utils.rate_limit import check_rate_limit
+    limit_resp = check_rate_limit("20/minute", scope="client_error")
+    if limit_resp:
+        return limit_resp
+
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", "Unknown client error"))[:1000]
+    stack = str(data.get("stack", ""))[:2000]
+    source = str(data.get("source", "browser"))[:64]
+    route = str(data.get("route", ""))[:200]
+    version = str(data.get("version", "unknown"))[:64]
+
+    logger.error(
+        "client_crash_report",
+        source=source,
+        route=route,
+        app_version=version,
+        error_message=message,
+        stack_preview=stack,
+    )
+    return jsonify({"ok": True}), 202
+
+
 # ─── GET /live-feed — PLATFORM_ADMIN only ───────────────────────────────────
 @telemetry_bp.route('/live-feed', methods=['GET'])
 @role_required('PLATFORM_ADMIN')

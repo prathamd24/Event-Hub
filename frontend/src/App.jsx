@@ -1,6 +1,9 @@
+import { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import ProtectedRoute from './components/ProtectedRoute';
+import ErrorBoundary from './components/ErrorBoundary';
+import { initGlobalErrorHandlers } from './services/errorReporter';
 import Navbar from './components/Navbar';
 import axios from 'axios';
 
@@ -97,7 +100,21 @@ function PageTransitionWrapper({ children }) {
 }
 
 function App() {
+  useEffect(() => {
+    initGlobalErrorHandlers();
+    if (import.meta.env.VITE_APP_ENV === 'staging') {
+      let meta = document.querySelector('meta[name="robots"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'robots');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', 'noindex, nofollow');
+    }
+  }, []);
+
   return (
+    <ErrorBoundary>
     <MotionConfig reducedMotion="user">
     <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <div className="min-h-screen flex flex-col bg-[#0f172a]">
@@ -191,6 +208,7 @@ function App() {
       </div>
     </Router>
     </MotionConfig>
+    </ErrorBoundary>
   );
 }
 
