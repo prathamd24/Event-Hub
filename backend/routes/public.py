@@ -275,6 +275,13 @@ def get_event(event_id):
     update_event_status_logic(event)
     return jsonify(event.to_dict()), 200
 
+@public_bp.route('/flags', methods=['GET'])
+def get_flags():
+    """Return public boolean feature flags (all default to false)."""
+    from utils.feature_flags import get_public_flags
+    return jsonify(get_public_flags()), 200
+
+
 @public_bp.route('/stats', methods=['GET'])
 def get_stats():
     try:
