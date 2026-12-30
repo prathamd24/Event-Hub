@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from '../firebase';
 import api from '../services/api';
 import { toast } from '../components/Toast';
+import { getSavedTheme, resolveInitialTheme, saveThemePreference } from '../utils/theme';
 
 const AuthContext = createContext();
 
@@ -10,7 +11,7 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [scClub, setScClub] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
+    const [theme, setTheme] = useState(() => resolveInitialTheme());
 
     const checkSCStatus = async () => {
         try {
@@ -66,10 +67,29 @@ export const AuthProvider = ({ children }) => {
 
     useEffect(() => {
         document.documentElement.setAttribute('data-theme', theme);
-        localStorage.setItem('theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        document.documentElement.style.backgroundColor = theme === 'light' ? '#f8fafc' : '#0f172a';
     }, [theme]);
 
-    const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+        const mql = window.matchMedia('(prefers-color-scheme: light)');
+        const handleChange = (e) => {
+            if (!getSavedTheme()) {
+                setTheme(e.matches ? 'light' : 'dark');
+            }
+        };
+        mql.addEventListener?.('change', handleChange);
+        return () => mql.removeEventListener?.('change', handleChange);
+    }, []);
+
+    const toggleTheme = () => {
+        setTheme((prev) => {
+            const next = prev === 'dark' ? 'light' : 'dark';
+            saveThemePreference(next);
+            return next;
+        });
+    };
 
     const logout = async () => {
         await signOut(auth);
