@@ -227,6 +227,170 @@ def suspend_college(college_id):
     db.session.commit()
     return jsonify({'message': 'College suspended', 'college': college.to_dict()}), 200
 
+
+@platform_admin_bp.route('/colleges/<int:college_id>', methods=['PUT'])
+@role_required('PLATFORM_ADMIN')
+def update_college(college_id):
+    college = College.query.get_or_404(college_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON body.'}), 400
+
+    if 'name' in data:
+        name = (data.get('name') or '').strip() if isinstance(data.get('name'), str) else ''
+        if not name:
+            return jsonify({'error': 'College name is required.'}), 400
+        if len(name) > 300:
+            return jsonify({'error': 'College name must be 300 characters or fewer.'}), 400
+        college.name = name
+
+    if 'location' in data:
+        loc = data.get('location')
+        if loc is not None and not isinstance(loc, str):
+            return jsonify({'error': 'Location must be text.'}), 400
+        loc = (loc or '').strip()
+        if len(loc) > 300:
+            return jsonify({'error': 'Location must be 300 characters or fewer.'}), 400
+        college.location = loc or None
+
+    if 'website' in data:
+        website = data.get('website')
+        if website is not None and not isinstance(website, str):
+            return jsonify({'error': 'Website must be text.'}), 400
+        website = (website or '').strip()
+        if website and not website.startswith(('http://', 'https://')):
+            return jsonify({'error': 'Website must start with http:// or https://.'}), 400
+        if len(website) > 300:
+            return jsonify({'error': 'Website must be 300 characters or fewer.'}), 400
+        college.website = website or None
+
+    if 'description' in data:
+        desc = data.get('description')
+        if desc is not None and not isinstance(desc, str):
+            return jsonify({'error': 'Description must be text.'}), 400
+        desc = desc or ''
+        if len(desc) > 5000:
+            return jsonify({'error': 'Description must be 5000 characters or fewer.'}), 400
+        college.description = desc
+
+    meta = {'adminStillInactive': False, 'warning': None}
+    if 'status' in data and data.get('status') not in (None, ''):
+        new_status = str(data.get('status')).strip().upper()
+        try:
+            meta = apply_college_status(college, new_status)
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+
+    from utils.cache import response_cache
+    response_cache.clear()
+    db.session.commit()
+
+    payload = {'message': 'College updated', 'college': college.to_dict()}
+    if meta['adminStillInactive']:
+        payload['adminStillInactive'] = True
+        payload['warning'] = meta['warning']
+    return jsonify(payload), 200
+
+
+@platform_admin_bp.route('/clubs/<int:club_id>', methods=['PUT'])
+@role_required('PLATFORM_ADMIN')
+def update_club(club_id):
+    club = Club.query.get_or_404(club_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON body.'}), 400
+
+    if 'name' in data:
+        name = (data.get('name') or '').strip() if isinstance(data.get('name'), str) else ''
+        if not name:
+            return jsonify({'error': 'Club name is required.'}), 400
+        if len(name) > 200:
+            return jsonify({'error': 'Club name must be 200 characters or fewer.'}), 400
+        club.name = name
+
+    if 'category' in data:
+        cat = data.get('category')
+        if cat is not None and not isinstance(cat, str):
+            return jsonify({'error': 'Category must be text.'}), 400
+        cat = (cat or '').strip()
+        if len(cat) > 100:
+            return jsonify({'error': 'Category must be 100 characters or fewer.'}), 400
+        club.category = cat or club.category
+
+    if 'description' in data:
+        desc = data.get('description')
+        if desc is not None and not isinstance(desc, str):
+            return jsonify({'error': 'Description must be text.'}), 400
+        desc = desc or ''
+        if len(desc) > 5000:
+            return jsonify({'error': 'Description must be 5000 characters or fewer.'}), 400
+        club.description = desc
+
+    if 'status' in data and data.get('status') not in (None, ''):
+        new_status = str(data.get('status')).strip().upper()
+        if new_status not in {'APPROVED', 'PENDING', 'SUSPENDED', 'REJECTED'}:
+            return jsonify({'error': 'Invalid club status.'}), 400
+        club.status = new_status
+
+    from utils.cache import response_cache
+    response_cache.clear()
+    db.session.commit()
+    return jsonify({'message': 'Club updated', 'club': club.to_dict()}), 200
+
+
+@platform_admin_bp.route('/events/<int:event_id>', methods=['PUT'])
+@role_required('PLATFORM_ADMIN')
+def update_event(event_id):
+    from datetime import date as _date
+    event = Event.query.get_or_404(event_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON body.'}), 400
+
+    if 'title' in data:
+        title = (data.get('title') or '').strip() if isinstance(data.get('title'), str) else ''
+        if not title:
+            return jsonify({'error': 'Event title is required.'}), 400
+        if len(title) > 300:
+            return jsonify({'error': 'Event title must be 300 characters or fewer.'}), 400
+        event.title = title
+
+    if 'venue' in data:
+        venue = data.get('venue')
+        if venue is not None and not isinstance(venue, str):
+            return jsonify({'error': 'Venue must be text.'}), 400
+        venue = (venue or '').strip()
+        if len(venue) > 300:
+            return jsonify({'error': 'Venue must be 300 characters or fewer.'}), 400
+        event.venue = venue or event.venue
+
+    if 'description' in data:
+        desc = data.get('description')
+        if desc is not None and not isinstance(desc, str):
+            return jsonify({'error': 'Description must be text.'}), 400
+        desc = desc or ''
+        if len(desc) > 10000:
+            return jsonify({'error': 'Description must be 10000 characters or fewer.'}), 400
+        event.description = desc
+
+    if 'status' in data and data.get('status') not in (None, ''):
+        new_status = str(data.get('status')).strip().upper()
+        if new_status not in {'UPCOMING', 'ONGOING', 'COMPLETED', 'CANCELLED'}:
+            return jsonify({'error': 'Invalid event status.'}), 400
+        event.status = new_status
+
+    if 'eventDate' in data and data.get('eventDate') not in (None, ''):
+        raw_date = str(data.get('eventDate')).strip()[:10]
+        try:
+            event.event_date = _date.fromisoformat(raw_date)
+        except ValueError:
+            return jsonify({'error': 'Event date must be a valid YYYY-MM-DD date.'}), 400
+
+    from utils.cache import response_cache
+    response_cache.clear()
+    db.session.commit()
+    return jsonify({'message': 'Event updated', 'event': event.to_dict()}), 200
+
 @platform_admin_bp.route('/pending-approvals', methods=['GET'])
 @role_required('PLATFORM_ADMIN')
 def get_pending_approvals():

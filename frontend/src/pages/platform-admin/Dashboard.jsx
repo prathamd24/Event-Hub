@@ -195,10 +195,18 @@ export default function PlatformAdminDashboard() {
     const switchTab = (tab) => { setActiveTab(tab); fetchTab(tab); };
 
     const handleApprove = async (id) => {
-        try { await api.put(`/api/platform-admin/colleges/${id}/approve`); toast('College approved', 'success'); fetchStats(); } catch { toast('Failed', 'error'); }
+        try {
+            const res = await api.put(`/api/platform-admin/colleges/${id}/approve`);
+            toast('College approved', 'success');
+            if (res.data?.warning) toast(res.data.warning, 'error');
+            fetchStats();
+        } catch (e) {
+            toast(e.response?.data?.error || e.response?.data?.message || 'Approve failed', 'error');
+        }
     };
     const handleSuspend = async (id) => {
-        try { await api.put(`/api/platform-admin/colleges/${id}/suspend`); toast('College suspended', 'success'); fetchStats(); } catch { toast('Failed', 'error'); }
+        try { await api.put(`/api/platform-admin/colleges/${id}/suspend`); toast('College suspended', 'success'); fetchStats(); }
+        catch (e) { toast(e.response?.data?.error || e.response?.data?.message || 'Suspend failed', 'error'); }
     };
     const handleToggleUser = async (id) => {
         try {
@@ -223,14 +231,17 @@ export default function PlatformAdminDashboard() {
             event:   `/api/platform-admin/events/${item.id}`,
         };
         try {
-            await api.put(urlMap[type], editForm);
+            const res = await api.put(urlMap[type], editForm);
             toast(`${type} updated ✓`, 'success');
+            if (res.data?.warning) toast(res.data.warning, 'error');
             closeEdit();
             // refresh entity list
             if (type === 'college') { const r = await api.get('/api/platform-admin/colleges'); setColleges(r.data); fetchStats(); }
             if (type === 'club')    { const r = await api.get('/api/platform-admin/all-clubs'); setClubs(r.data); }
             if (type === 'event')   { const r = await api.get('/api/platform-admin/all-events'); setEvents(r.data); }
-        } catch { toast('Save failed', 'error'); }
+        } catch (e) {
+            toast(e.response?.data?.error || e.response?.data?.message || 'Save failed', 'error');
+        }
     };
 
     const handleDeleteConfirmed = async () => {
