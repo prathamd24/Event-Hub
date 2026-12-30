@@ -27,9 +27,8 @@ def resolve_user(decoded_token):
 
     if user:
         # Safety: if PLATFORM_ADMIN role is held by wrong email, demote in-request
-        # Exception: eit@gmail.com is a COLLEGE_ADMIN, not a PLATFORM_ADMIN
         if user.role == 'PLATFORM_ADMIN' and user.email != PLATFORM_ADMIN_EMAIL:
-            user.role = 'COLLEGE_ADMIN' if user.email == 'eit@gmail.com' else 'STUDENT'
+            user.role = 'STUDENT'
             db.session.commit()
 
         # Enhanced security check: If College Admin, verify college status
