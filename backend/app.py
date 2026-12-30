@@ -562,7 +562,7 @@ def create_app():
     from routes.college_admin import college_admin_bp
     from routes.club_coordinator import club_coordinator_bp
     from routes.student import student_bp
-    from routes.otp import otp_bp
+    # routes.otp is kept for reference but disabled (Render Free blocks SMTP port 587; nothing calls /api/otp)
     from routes.notifications import notifications_bp
     from routes.registration import registration_bp
     from routes.team_registration import team_bp
@@ -577,7 +577,7 @@ def create_app():
     app.register_blueprint(college_admin_bp, url_prefix='/api/college-admin')
     app.register_blueprint(club_coordinator_bp, url_prefix='/api/club')
     app.register_blueprint(student_bp, url_prefix='/api/student')
-    app.register_blueprint(otp_bp, url_prefix='/api/otp')
+    # app.register_blueprint(otp_bp, url_prefix='/api/otp')  # disabled: SMTP port 587 blocked on Render Free
     app.register_blueprint(notifications_bp, url_prefix='/api')
     app.register_blueprint(registration_bp, url_prefix='/api')
     app.register_blueprint(team_bp, url_prefix='/api')
