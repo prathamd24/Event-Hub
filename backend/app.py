@@ -316,7 +316,7 @@ def auto_update_event_statuses(app=None):
             db.session.commit()
             # Invalidate public events cache so next request gets fresh data
             from utils.cache import response_cache
-            response_cache.delete("public_events")
+            response_cache.invalidate_public_caches()
             print("[Scheduler] Event statuses updated")
     except Exception as e:
         db.session.rollback()
@@ -466,6 +466,20 @@ def create_app():
     # ── Structured request logging ──────────────────────────────────────────
     app.before_request(log_request_start)
     app.after_request(log_request_end)
+
+    # ── Invalidate public caches automatically after successful writes ──────
+    @app.after_request
+    def _invalidate_public_cache_on_write(response):
+        from flask import request as _req
+        if (
+            _req.method in ("POST", "PUT", "PATCH", "DELETE")
+            and 200 <= response.status_code < 400
+            and _req.path.startswith(("/api/platform-admin/", "/api/college-admin/", "/api/club/"))
+            and not _req.path.startswith("/api/platform-admin/metrics")
+        ):
+            from utils.cache import response_cache
+            response_cache.invalidate_public_caches()
+        return response
 
     # ── CORS — restrict to known origins only ──────────────────────────────
     allowed_origins = [

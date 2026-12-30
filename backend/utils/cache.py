@@ -68,6 +68,20 @@ class _InMemoryCache:
         with self._lock:
             self._store.pop(key, None)
 
+    def delete_prefix(self, prefix: str) -> int:
+        """Delete all cache keys starting with `prefix`. Returns removed count."""
+        with self._lock:
+            keys = [k for k in self._store if k.startswith(prefix)]
+            for k in keys:
+                del self._store[k]
+            return len(keys)
+
+    def invalidate_public_caches(self) -> None:
+        """Invalidate all public listing/stats cache entries after a write."""
+        self.delete_prefix("public_events")
+        self.delete_prefix("public_colleges")
+        self.delete("public_stats")
+
     def clear(self) -> None:
         """Wipe the entire cache (useful in tests)."""
         with self._lock:

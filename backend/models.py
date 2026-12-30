@@ -21,6 +21,13 @@ class User(db.Model):
     is_active = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+    # Academic & Student Identity
+    roll_number = db.Column(db.String(100), nullable=True)
+    department = db.Column(db.String(150), nullable=True)
+    year_of_study = db.Column(db.String(50), nullable=True)
+    semester = db.Column(db.String(50), nullable=True)
+    phone = db.Column(db.String(30), nullable=True)
+
     # Volunteer specifics
     volunteer_points = db.Column(db.Integer, default=0)
     volunteer_badges = db.Column(db.JSON, nullable=True) # list of badge strings
@@ -47,6 +54,10 @@ class User(db.Model):
                 'clubName': cr.club.name if cr.club else 'Unknown Club'
             })
         
+        is_profile_complete = bool(
+            self.roll_number and self.department and (self.college_id or self.college_name_manual)
+        )
+
         return {
             'id': self.id,
             'name': self.name,
@@ -62,6 +73,12 @@ class User(db.Model):
                 self.college.name if self.college
                 else (self.college_name_manual if self.college_name_manual and self.college_name_manual != 'Not specified' else 'Not specified')
             ),
+            'rollNumber': self.roll_number,
+            'department': self.department,
+            'yearOfStudy': self.year_of_study,
+            'semester': self.semester,
+            'phone': self.phone,
+            'isProfileComplete': is_profile_complete,
             'volunteerPoints': getattr(self, 'volunteer_points', 0),
             'volunteerBadges': getattr(self, 'volunteer_badges', []),
             'clubRoles': roles_list,
@@ -74,6 +91,8 @@ class College(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(300), nullable=False)
     location = db.Column(db.String(300))
+    state = db.Column(db.String(100), nullable=True)
+    pin_code = db.Column(db.String(10), nullable=True)
     description = db.Column(db.Text)
     website = db.Column(db.String(300))
     logo_url = db.Column(db.String(500))
@@ -82,7 +101,7 @@ class College(db.Model):
     is_verified = db.Column(db.Boolean, default=False)
     admin_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     instagram = db.Column(db.String(200), nullable=True)
-    affiliation = db.Column(db.String(300), nullable=True) # deprecated
+    affiliation = db.Column(db.String(300), nullable=True)
     affiliations = db.Column(db.JSON, nullable=True)
     college_photos = db.Column(db.JSON, nullable=True)
     custom_categories = db.Column(db.JSON, nullable=True)
@@ -92,8 +111,16 @@ class College(db.Model):
     linkedin = db.Column(db.String(300), nullable=True)
     facebook = db.Column(db.String(300), nullable=True)
     established_year = db.Column(db.Integer, nullable=True)
-    type = db.Column(db.String(100), nullable=True) # e.g. Engineering, Arts, Medical
+    type = db.Column(db.String(100), nullable=True)
     naac_grade = db.Column(db.String(10), nullable=True)
+    # Verification / Accreditation fields
+    ugc_recognized = db.Column(db.String(30), nullable=True)
+    aiu_member = db.Column(db.String(10), nullable=True)
+    autonomous_status = db.Column(db.String(50), nullable=True)
+    total_students = db.Column(db.String(30), nullable=True)
+    # Admin contact
+    admin_designation = db.Column(db.String(200), nullable=True)
+    admin_phone = db.Column(db.String(30), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     admin = db.relationship(
@@ -158,7 +185,15 @@ class College(db.Model):
             "facebook":     self.facebook,
             "establishedYear": self.established_year,
             "type":         self.type,
-            "naacGrade":    self.naac_grade
+            "naacGrade":    self.naac_grade,
+            "state":        self.state,
+            "pinCode":      self.pin_code,
+            "ugcRecognized": self.ugc_recognized,
+            "aiuMember":    self.aiu_member,
+            "autonomousStatus": self.autonomous_status,
+            "totalStudents": self.total_students,
+            "adminDesignation": self.admin_designation,
+            "adminPhone":   self.admin_phone,
         }
 
 
@@ -280,11 +315,20 @@ class Event(db.Model):
     registrations = db.relationship('Registration', backref='event', lazy=True)
     event_registrations = db.relationship('EventRegistration', back_populates='event', lazy=True)
 
-    def to_dict(self):
+    def to_dict(self, prefetched=None):
         try:
-            # Fetch club and college details — use db.session.get (non-deprecated)
-            club = db.session.get(Club, self.club_id) if getattr(self, "club_id", None) else None
-            college = db.session.get(College, self.college_id) if getattr(self, "college_id", None) else None
+            if prefetched is not None:
+                club = prefetched.get('club')
+                college = prefetched.get('college')
+                reg_count = prefetched.get('registration_count', 0)
+            else:
+                # Fetch club and college details — use db.session.get (non-deprecated)
+                club = db.session.get(Club, self.club_id) if getattr(self, "club_id", None) else None
+                college = db.session.get(College, self.college_id) if getattr(self, "college_id", None) else None
+                reg_count = EventRegistration.query.filter(
+                    EventRegistration.event_id == self.id,
+                    EventRegistration.status.in_(["PENDING", "VERIFIED"])
+                ).count() if hasattr(self, 'id') else 0
 
             return {
                 'id': self.id,
@@ -310,7 +354,7 @@ class Event(db.Model):
                 'highlights': getattr(self, 'highlights', None) or [],
                 'chiefGuests': getattr(self, 'chief_guests', None) or [],
                 'judges': getattr(self, 'judges', None) or [],
-                'status': self.get_dynamic_status(),
+                'status': self.get_dynamic_status() if prefetched is None else getattr(self, 'status', 'UPCOMING'),
                 'organizedBy': getattr(self, 'organized_by', "CLUB" if getattr(self, 'club_id', None) else "COLLEGE"),
                 'eventScope': getattr(self, 'event_scope', 'INTRA'),
                 'venueMapLink': getattr(self, 'venue_map_link', None),
@@ -321,10 +365,7 @@ class Event(db.Model):
                 'clubLogoUrl': club.logo_url if club else None,
                 'createdBy': getattr(self, 'created_by', None),
                 'createdAt': self.created_at.isoformat() if getattr(self, 'created_at', None) else None,
-                'currentRegistrations': EventRegistration.query.filter(
-                    EventRegistration.event_id == self.id,
-                    EventRegistration.status.in_(["PENDING", "VERIFIED"])
-                ).count() if hasattr(self, 'id') else 0,
+                'currentRegistrations': reg_count,
                 'coverUrl': getattr(self, 'cover_url', None),
                 'upiId': getattr(self, 'upi_id', None),
                 'upiName': getattr(self, 'upi_name', None),
@@ -402,6 +443,11 @@ class EventRegistration(db.Model):
             "email": self.student.email if self.student else None,
             "studentName": self.student.name if self.student else None,
             "studentEmail": self.student.email if self.student else None,
+            "studentRollNumber": getattr(self.student, 'roll_number', None) if self.student else None,
+            "studentDepartment": getattr(self.student, 'department', None) if self.student else None,
+            "studentYear": getattr(self.student, 'year_of_study', None) if self.student else None,
+            "studentSemester": getattr(self.student, 'semester', None) if self.student else None,
+            "studentPhone": getattr(self.student, 'phone', None) if self.student else None,
             # Event details
             "event": self.event.to_dict() if self.event else None,
             "eventTitle": self.event.title if self.event else None,
