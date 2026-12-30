@@ -3,6 +3,7 @@ from middleware.auth_middleware import jwt_required, get_jwt_identity, role_requ
 from models import Event, EventRegistration, User
 from utils.logging_utils import log_activity, logger
 from utils.file_upload import save_upload as save_file
+from utils.validators import validate_payment_ref, validate_event_registration_payload
 from extensions import db
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date
@@ -69,6 +70,15 @@ def register_for_event(event_id):
             }), 409
 
         # 6. Registration Logic
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"message": "Invalid JSON body"}), 400
+        team_data, err = validate_event_registration_payload(
+            body.get('teamName'), body.get('teamMembers')
+        )
+        if err:
+            return jsonify({"message": err}), 400
+
         fee = getattr(event, 'registration_fee', 0) or 0
         if fee == 0:
             reg = EventRegistration(
@@ -76,8 +86,8 @@ def register_for_event(event_id):
                 student_id=student_id,
                 status="VERIFIED",  # Auto-confirmed for free events
                 payment_amount=0,
-                team_name=(request.json or {}).get('teamName'),
-                team_members=(request.json or {}).get('teamMembers', [])
+                team_name=team_data['teamName'],
+                team_members=team_data['teamMembers']
             )
             db.session.add(reg)
             
@@ -136,6 +146,16 @@ def submit_payment(event_id):
             "registration": existing.to_dict()
         }), 409
 
+    payment_ref, err = validate_payment_ref(request.form.get('paymentRef'))
+    if err:
+        return jsonify({"message": err}), 400
+
+    team_data, err = validate_event_registration_payload(
+        request.form.get('teamName'), request.form.get('teamMembers')
+    )
+    if err:
+        return jsonify({"message": err}), 400
+
     screenshot = request.files.get("screenshot")
     if not screenshot or not screenshot.filename:
         return jsonify({"message": "Payment screenshot is required"}), 400
@@ -150,9 +170,9 @@ def submit_payment(event_id):
         status="PENDING",  # Requires admin verification
         payment_screenshot_url=url,
         payment_amount=event.registration_fee,
-        payment_ref=request.form.get('paymentRef'),
-        team_name=request.form.get('teamName'),
-        team_members=json.loads(request.form.get('teamMembers', '[]'))
+        payment_ref=payment_ref,
+        team_name=team_data['teamName'],
+        team_members=team_data['teamMembers']
     )
     db.session.add(reg)
 

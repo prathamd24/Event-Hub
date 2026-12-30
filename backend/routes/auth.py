@@ -5,6 +5,7 @@ from firebase_admin import auth as firebase_auth
 from extensions import db
 from models import User, College
 from flask_limiter import Limiter
+from utils.validators import validate_register_payload
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -104,20 +105,21 @@ def register():
     limit_response = _check_rate_limit("5/minute")
     if limit_response:
         return limit_response
-    data = request.get_json()
-    name = data.get('name', '').strip()
-    college_id = data.get('collegeId')
-    college_name_manual = data.get('collegeNameManual')
-    
+    data = request.get_json(silent=True)
+    cleaned, err = validate_register_payload(data)
+    if err:
+        return jsonify({'error': err}), 400
+
+    name = cleaned['name']
+    college_id = cleaned['collegeId']
+    college_name_manual = cleaned['collegeNameManual']
+
     decoded_token = request.decoded_token
     email = decoded_token.get('email', '').strip().lower()
     firebase_uid = decoded_token['uid']
 
-    if not name or not email:
-        return jsonify({'error': 'Name and valid Firebase email required'}), 400
-
-    if not college_id and not (college_name_manual and college_name_manual.strip()):
-        return jsonify({'error': 'College selection is required to register.'}), 400
+    if not email:
+        return jsonify({'error': 'Valid Firebase email required'}), 400
 
     # Prevent anyone from self-registering as or over the platform admin account
     if email == PLATFORM_ADMIN_EMAIL:
@@ -126,19 +128,16 @@ def register():
     if User.query.filter_by(firebase_uid=firebase_uid).first() or User.query.filter_by(email=email).first():
         return jsonify({'error': 'Account already registered in database'}), 409
 
-    if college_id and str(college_id).lower() == 'other':
-        college_id = None
-
     if college_id:
         college = College.query.filter_by(id=college_id, status='APPROVED').first()
         if not college:
             return jsonify({'error': 'Selected college is not available or approved'}), 400
 
-    roll_number = data.get('rollNumber', '').strip() or None
-    department = data.get('department', '').strip() or None
-    year_of_study = data.get('yearOfStudy', '').strip() or None
-    semester = data.get('semester', '').strip() or None
-    phone = data.get('phone', '').strip() or None
+    roll_number = cleaned['rollNumber']
+    department = cleaned['department']
+    year_of_study = cleaned['yearOfStudy']
+    semester = cleaned['semester']
+    phone = cleaned['phone']
 
     user = User(
         name=name,

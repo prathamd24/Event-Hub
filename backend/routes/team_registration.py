@@ -9,6 +9,7 @@ from models import (
 )
 from utils.file_upload import save_upload as save_file
 from utils.event_utils import is_registration_open
+from utils.validators import validate_payment_ref
 
 team_bp = Blueprint('team_registration', __name__)
 
@@ -496,9 +497,9 @@ def confirm_team_payment(team_id):
         if 'screenshot' not in request.files:
             return jsonify({"message": "Payment screenshot is required"}), 400
         
-        payment_ref = request.form.get('paymentRef')
-        if not payment_ref:
-            return jsonify({"message": "Transaction Reference Number is required"}), 400
+        payment_ref, err = validate_payment_ref(request.form.get('paymentRef'))
+        if err:
+            return jsonify({"message": err}), 400
         
         file = request.files['screenshot']
         payment_url = save_file(file, 'payments', is_private=True)
