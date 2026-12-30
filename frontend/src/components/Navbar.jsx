@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './NotificationBell';
 import Logo from './Logo';
+import { prefetchRoute } from '../utils/prefetch';
 
 import { BACKEND_URL } from '../config';
 
@@ -31,11 +32,21 @@ export default function Navbar() {
                         Home
                         <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-indigo-400 group-hover:w-full transition-all duration-300" />
                     </Link>
-                    <Link to="/colleges" className="text-sm font-medium text-slate-300 hover:text-white transition-colors relative group">
+                    <Link
+                        to="/colleges"
+                        onMouseEnter={() => prefetchRoute('/colleges')}
+                        onFocus={() => prefetchRoute('/colleges')}
+                        className="text-sm font-medium text-slate-300 hover:text-white transition-colors relative group"
+                    >
                         Colleges
                         <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-indigo-400 group-hover:w-full transition-all duration-300" />
                     </Link>
-                    <Link to="/events" className="text-sm font-medium text-slate-300 hover:text-white transition-colors relative group">
+                    <Link
+                        to="/events"
+                        onMouseEnter={() => prefetchRoute('/events')}
+                        onFocus={() => prefetchRoute('/events')}
+                        className="text-sm font-medium text-slate-300 hover:text-white transition-colors relative group"
+                    >
                         Events
                         <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-indigo-400 group-hover:w-full transition-all duration-300" />
                     </Link>
