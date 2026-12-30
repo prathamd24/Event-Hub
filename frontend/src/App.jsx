@@ -5,8 +5,11 @@ import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import LoadingSpinner from './components/LoadingSpinner';
 import { initGlobalErrorHandlers } from './services/errorReporter';
+import { lazyLoadWithRetry } from './utils/lazyWithRetry';
 import Navbar from './components/Navbar';
 import axios from 'axios';
+
+const lazyPage = (importer) => lazy(() => lazyLoadWithRetry(importer));
 
 // Global error logger for production debugging
 axios.interceptors.response.use(
@@ -27,59 +30,59 @@ axios.interceptors.response.use(
 import HomePage from './pages/HomePage';
 
 // Route-level code splitting for secondary, role, and admin pages
-const LoginPage = lazy(() => import('./pages/LoginPage'));
-const RegisterPage = lazy(() => import('./pages/RegisterPage'));
-const RegisterCollegePage = lazy(() => import('./pages/RegisterCollegePage'));
-const CollegeDetailPage = lazy(() => import('./pages/CollegeDetailPage'));
-const ClubDetailPage = lazy(() => import('./pages/ClubDetailPage'));
-const EventDetailPage = lazy(() => import('./pages/EventDetailPage'));
-const SearchResultsPage = lazy(() => import('./pages/SearchResultsPage'));
-const CollegesPage = lazy(() => import('./pages/CollegesPage'));
-const EventsPage = lazy(() => import('./pages/EventsPage'));
-const CollegeBlockedPage = lazy(() => import('./pages/CollegeBlockedPage'));
-const SettingsPage = lazy(() => import('./pages/SettingsPage'));
-const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
-const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
-const FeedbackPage = lazy(() => import('./pages/FeedbackPage'));
-const PrivacyPolicy = lazy(() => import('./pages/public/PrivacyPolicy'));
-const TermsOfService = lazy(() => import('./pages/public/TermsOfService'));
+const LoginPage = lazyPage(() => import('./pages/LoginPage'));
+const RegisterPage = lazyPage(() => import('./pages/RegisterPage'));
+const RegisterCollegePage = lazyPage(() => import('./pages/RegisterCollegePage'));
+const CollegeDetailPage = lazyPage(() => import('./pages/CollegeDetailPage'));
+const ClubDetailPage = lazyPage(() => import('./pages/ClubDetailPage'));
+const EventDetailPage = lazyPage(() => import('./pages/EventDetailPage'));
+const SearchResultsPage = lazyPage(() => import('./pages/SearchResultsPage'));
+const CollegesPage = lazyPage(() => import('./pages/CollegesPage'));
+const EventsPage = lazyPage(() => import('./pages/EventsPage'));
+const CollegeBlockedPage = lazyPage(() => import('./pages/CollegeBlockedPage'));
+const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
+const AdminLoginPage = lazyPage(() => import('./pages/AdminLoginPage'));
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage'));
+const FeedbackPage = lazyPage(() => import('./pages/FeedbackPage'));
+const PrivacyPolicy = lazyPage(() => import('./pages/public/PrivacyPolicy'));
+const TermsOfService = lazyPage(() => import('./pages/public/TermsOfService'));
 
 // Layouts
-const PlatformAdminLayout = lazy(() => import('./pages/platform-admin/Layout'));
-const CollegeAdminLayout = lazy(() => import('./pages/college-panel/Layout'));
-const ClubLayout = lazy(() => import('./pages/club/Layout'));
-const StudentCoordinatorLayout = lazy(() => import('./pages/sc/Layout'));
-const StudentLayout = lazy(() => import('./pages/student/Layout'));
+const PlatformAdminLayout = lazyPage(() => import('./pages/platform-admin/Layout'));
+const CollegeAdminLayout = lazyPage(() => import('./pages/college-panel/Layout'));
+const ClubLayout = lazyPage(() => import('./pages/club/Layout'));
+const StudentCoordinatorLayout = lazyPage(() => import('./pages/sc/Layout'));
+const StudentLayout = lazyPage(() => import('./pages/student/Layout'));
 
 // Platform Admin
-const PlatformAdminDashboard = lazy(() => import('./pages/platform-admin/Dashboard'));
-const PlatformAdminColleges = lazy(() => import('./pages/platform-admin/Colleges'));
-const PlatformAdminUsers = lazy(() => import('./pages/platform-admin/Users'));
+const PlatformAdminDashboard = lazyPage(() => import('./pages/platform-admin/Dashboard'));
+const PlatformAdminColleges = lazyPage(() => import('./pages/platform-admin/Colleges'));
+const PlatformAdminUsers = lazyPage(() => import('./pages/platform-admin/Users'));
 
 // College Admin
-const CollegeAdminDashboard = lazy(() => import('./pages/college-panel/Dashboard'));
-const CollegeAdminClubs = lazy(() => import('./pages/college-panel/Clubs'));
-const CollegeAdminClubDetail = lazy(() => import('./pages/college-panel/ClubDetail'));
-const CollegeAdminEvents = lazy(() => import('./pages/college-panel/Events'));
-const CollegeProfile = lazy(() => import('./pages/college-panel/Profile'));
-const CollegeAdminRegistrations = lazy(() => import('./pages/college-panel/Registrations'));
+const CollegeAdminDashboard = lazyPage(() => import('./pages/college-panel/Dashboard'));
+const CollegeAdminClubs = lazyPage(() => import('./pages/college-panel/Clubs'));
+const CollegeAdminClubDetail = lazyPage(() => import('./pages/college-panel/ClubDetail'));
+const CollegeAdminEvents = lazyPage(() => import('./pages/college-panel/Events'));
+const CollegeProfile = lazyPage(() => import('./pages/college-panel/Profile'));
+const CollegeAdminRegistrations = lazyPage(() => import('./pages/college-panel/Registrations'));
 
 // Club Coordinator
-const ClubDashboard = lazy(() => import('./pages/club/Dashboard'));
-const ClubEvents = lazy(() => import('./pages/club/Events'));
-const ClubRegistrations = lazy(() => import('./pages/club/Registrations'));
+const ClubDashboard = lazyPage(() => import('./pages/club/Dashboard'));
+const ClubEvents = lazyPage(() => import('./pages/club/Events'));
+const ClubRegistrations = lazyPage(() => import('./pages/club/Registrations'));
 
 // Student Coordinator
-const StudentCoordinatorDashboard = lazy(() => import('./pages/sc/Dashboard'));
-const StudentCoordinatorEvents = lazy(() => import('./pages/sc/Events'));
-const ManageEvent = lazy(() => import('./pages/sc/ManageEvent'));
+const StudentCoordinatorDashboard = lazyPage(() => import('./pages/sc/Dashboard'));
+const StudentCoordinatorEvents = lazyPage(() => import('./pages/sc/Events'));
+const ManageEvent = lazyPage(() => import('./pages/sc/ManageEvent'));
 
 // Student
-const StudentEvents = lazy(() => import('./pages/student/Events'));
-const StudentProfile = lazy(() => import('./pages/student/Profile'));
-const StudentMyEvents = lazy(() => import('./pages/student/MyEvents'));
-const MyTeams = lazy(() => import('./pages/student/MyTeams'));
-const Invites = lazy(() => import('./pages/student/Invites'));
+const StudentEvents = lazyPage(() => import('./pages/student/Events'));
+const StudentProfile = lazyPage(() => import('./pages/student/Profile'));
+const StudentMyEvents = lazyPage(() => import('./pages/student/MyEvents'));
+const MyTeams = lazyPage(() => import('./pages/student/MyTeams'));
+const Invites = lazyPage(() => import('./pages/student/Invites'));
 
 import ToastContainer from './components/Toast';
 import PushNotificationPrompt from './components/PushNotificationPrompt';
