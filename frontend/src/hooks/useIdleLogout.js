@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { saveDraftToStorage } from '../utils/draftStorage';
 
 const ADMIN_PATH_PREFIXES = ['/platform-admin', '/college-panel', '/club', '/sc'];
 const ADMIN_TIMEOUT_MS = 15 * 60 * 1000;   // 15 minutes for privileged roles/pages
@@ -17,29 +18,11 @@ export function getIdleTimeoutMs(pathname = '', role = '') {
  */
 export function saveActiveDrafts(pathname = '') {
     try {
-        const key = `eh_draft:${pathname || window.location.pathname}`;
-        const draft = {};
-        const fields = document.querySelectorAll('input, textarea, select');
-        fields.forEach((el, idx) => {
-            const type = (el.getAttribute('type') || '').toLowerCase();
-            if (['password', 'file', 'hidden', 'submit', 'button', 'checkbox', 'radio'].includes(type)) {
-                return;
-            }
-            const val = el.value;
-            if (!val) return;
-            const fieldKey = el.getAttribute('name') || el.getAttribute('id') || el.getAttribute('placeholder') || `field_${idx}`;
-            // Never save obvious secret/OTP/payment ref fields
-            if (/password|token|secret|otp|upi|payment/i.test(fieldKey)) return;
-            draft[fieldKey] = val;
-        });
-        if (Object.keys(draft).length > 0) {
-            sessionStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), fields: draft }));
-            return true;
-        }
+        const fields = Array.from(document.querySelectorAll('input, textarea, select'));
+        return saveDraftToStorage(sessionStorage, pathname || window.location.pathname, fields);
     } catch {
-        // Storage unavailable — continue logout safely
+        return false;
     }
-    return false;
 }
 
 export function useIdleLogout({ enabled, pathname, role, onIdleLogout }) {

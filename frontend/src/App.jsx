@@ -83,6 +83,7 @@ import ToastContainer from './components/Toast';
 import PushNotificationPrompt from './components/PushNotificationPrompt';
 import CookieBanner from './components/CookieBanner';
 import IdleGuard from './components/IdleGuard';
+import DraftRestoreBanner from './components/DraftRestoreBanner';
 import { useTelemetry } from './hooks/useTelemetry';
 
 function TelemetryWatcher() {
@@ -204,6 +205,7 @@ function App() {
         <PushNotificationPrompt />
         <ToastContainer />
         <IdleGuard />
+        <DraftRestoreBanner />
         <CookieBanner />
       </div>
     </Router>
