@@ -488,6 +488,27 @@ def create_app():
             response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return response
 
+    # ── Never cache private/authenticated API responses on CDNs ───────────
+    @app.after_request
+    def _prevent_private_api_caching(response):
+        from flask import request as _req
+        private_prefixes = (
+            "/api/auth/",
+            "/api/student/",
+            "/api/club/",
+            "/api/college-admin/",
+            "/api/platform-admin/",
+            "/api/sc/",
+            "/api/notifications",
+            "/api/files/payment-proof/",
+        )
+        if (
+            "Cache-Control" not in response.headers
+            and (_req.headers.get("Authorization") or _req.path.startswith(private_prefixes))
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     # ── Gzip compression fallback (if host didn't compress JSON/text) ──────
     @app.after_request
     def _gzip_compress(response):
