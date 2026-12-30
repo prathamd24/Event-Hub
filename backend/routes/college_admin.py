@@ -11,7 +11,7 @@ import calendar
 
 college_admin_bp = Blueprint('college_admin', __name__)
 
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 from utils.event_utils import update_event_status_logic
 from routes.club_coordinator import log_activity
 
@@ -1252,14 +1252,7 @@ def get_club_events(club_id):
 
 # --- GALLERY MANAGEMENT ---
 def save_college_photo(file):
-    ext = file.filename.rsplit(".", 1)[-1].lower()
-    if ext not in {"jpg","jpeg","png","webp","gif"}: return None
-    fname = f"{uuid.uuid4().hex}.{ext}"
-    folder = os.path.join("uploads", "college_gallery")
-    os.makedirs(folder, exist_ok=True)
-    fpath = os.path.join(folder, fname)
-    file.save(fpath)
-    return f"/uploads/college_gallery/{fname}"
+    return save_file(file, "college_gallery")
 
 @college_admin_bp.route("/gallery/upload", methods=["POST"])
 @jwt_required()

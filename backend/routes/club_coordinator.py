@@ -16,8 +16,8 @@ MAX_PHOTOS = 5
 
 
 def save_upload_file(file, folder):
-    from utils.file_upload import save_file as _save_file
-    return _save_file(file, folder)
+    from utils.file_upload import save_upload
+    return save_upload(file, folder)
 
 def save_photo(file, folder):
     return save_upload_file(file, folder)
@@ -182,7 +182,7 @@ def create_event():
 
     cover_url = None
     if 'cover' in request.files:
-        from utils.file_upload import save_file as _save
+        from utils.file_upload import save_upload as _save
         cover_url = _save(request.files['cover'], 'covers')
 
     event = Event(
@@ -354,7 +354,7 @@ def update_event(event_id):
                 setattr(event, field_model, parsed)
 
     if 'cover' in request.files:
-        from utils.file_upload import save_file as _save
+        from utils.file_upload import save_upload as _save
         cover_url = _save(request.files['cover'], 'covers')
         if cover_url:
             event.cover_url = cover_url
@@ -537,7 +537,7 @@ def update_club_info():
         club.instagram = data.get('instagram').strip() or None
 
     if 'cover' in request.files:
-        from utils.file_upload import save_file as _save
+        from utils.file_upload import save_upload as _save
         cover_url = _save(request.files['cover'], 'covers')
         if cover_url:
             club.cover_url = cover_url
@@ -559,7 +559,7 @@ def update_club_info():
 
     db.session.commit()
     return jsonify({'message': 'Club info updated', 'club': club.to_dict()}), 200
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 import json
 
 @club_coordinator_bp.route('/gallery', methods=['POST'])

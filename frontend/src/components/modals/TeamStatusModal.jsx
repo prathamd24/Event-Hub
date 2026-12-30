@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../../services/api';
 import { toast } from '../Toast';
+import { fetchPrivatePaymentProof } from '../../utils/media';
 
 export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
     const [team, setTeam] = useState(null);
@@ -268,13 +269,35 @@ export default function TeamStatusModal({ isOpen, onClose, teamId, onUpdate }) {
                                             {team.leaderPaymentRef && (
                                                 <div className="space-y-1.5">
                                                     <p className="text-slate-600 text-[7px] font-black uppercase tracking-tighter">Leader Proof {team.leaderTransactionId && <span className="text-indigo-400">({team.leaderTransactionId})</span>}</p>
-                                                    <img src={`${api.defaults.baseURL}${team.leaderPaymentScreenshot}`} className="w-full h-24 object-cover rounded-xl border border-white/5 hover:scale-105 transition-transform cursor-pointer" alt="Leader Proof" onClick={() => window.open(`${api.defaults.baseURL}${team.leaderPaymentScreenshot}`)} />
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            try {
+                                                                const url = await fetchPrivatePaymentProof(`/api/files/payment-proof/team-leader/${team.id}`);
+                                                                window.open(url, '_blank', 'noopener,noreferrer');
+                                                            } catch { toast('Could not load proof', 'error'); }
+                                                        }}
+                                                        className="w-full min-h-[44px] rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 text-[10px] font-bold"
+                                                    >
+                                                        View Leader Proof
+                                                    </button>
                                                 </div>
                                             )}
                                             {team.memberPaymentRefs?.map((m, idx) => (
                                                 <div key={idx} className="space-y-1.5">
                                                     <p className="text-slate-600 text-[7px] font-black uppercase tracking-tighter truncate">{m.name}'s Proof {m.tid && <span className="text-indigo-400">({m.tid})</span>}</p>
-                                                    <img src={`${api.defaults.baseURL}${m.ref}`} className="w-full h-24 object-cover rounded-xl border border-white/5 hover:scale-105 transition-transform cursor-pointer" alt="Member Proof" onClick={() => window.open(`${api.defaults.baseURL}${m.ref}`)} />
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            try {
+                                                                const url = await fetchPrivatePaymentProof(m.ref);
+                                                                window.open(url, '_blank', 'noopener,noreferrer');
+                                                            } catch { toast('Could not load proof', 'error'); }
+                                                        }}
+                                                        className="w-full min-h-[44px] rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 text-[10px] font-bold"
+                                                    >
+                                                        View Proof
+                                                    </button>
                                                 </div>
                                             ))}
                                         </div>

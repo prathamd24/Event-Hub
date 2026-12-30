@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, request
 from middleware.auth_middleware import jwt_required, get_jwt_identity, role_required
 from models import Event, EventRegistration, User
 from utils.logging_utils import log_activity, logger
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 from extensions import db
 from datetime import datetime, date
 import json
@@ -139,7 +139,7 @@ def submit_payment(event_id):
     if not screenshot or not screenshot.filename:
         return jsonify({"message": "Payment screenshot is required"}), 400
 
-    url = save_file(screenshot, "payment_screenshots")
+    url = save_file(screenshot, "payment_screenshots", is_private=True)
     if not url:
         return jsonify({"message": "Invalid image file. Upload a JPG, PNG, GIF, or WEBP under 5MB."}), 400
 

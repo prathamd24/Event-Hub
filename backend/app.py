@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()  # Must be first — loads .env before config.py reads os.environ
 
-from flask import Flask, send_from_directory, jsonify
+from flask import Flask, send_from_directory, jsonify, request
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -581,6 +581,10 @@ def create_app():
     @app.route('/uploads/<path:filename>')
     def uploaded_file(filename):
         from flask import request as _req
+        # Payment screenshots are PRIVATE and must never be served publicly.
+        first_segment = filename.replace('\\', '/').lstrip('/').split('/', 1)[0].lower()
+        if first_segment in ('payment_screenshots', 'payments'):
+            return jsonify({"error": "Payment screenshots are private. Use the authenticated endpoint."}), 403
         upload_root = os.path.join(app.root_path, app.config['UPLOAD_FOLDER'])
         accept = _req.headers.get('Accept', '')
         if (
@@ -596,6 +600,195 @@ def create_app():
                 resp.headers['Vary'] = 'Accept'
                 return resp
         return send_from_directory(upload_root, filename)
+
+    @app.route('/api/files/payment-proof/<string:folder>/<string:filename>', methods=['GET'])
+    def get_private_payment_proof(folder, filename):
+        """Serve private payment screenshots only to authorized users."""
+        from middleware.auth_middleware import verify_firebase_token, resolve_user
+        from models import EventRegistration, TeamRegistration, TeamMember
+        from werkzeug.utils import secure_filename
+        from flask import redirect
+
+        if folder not in ('payment_screenshots', 'payments'):
+            return jsonify({"error": "Not found"}), 404
+        safe_name = secure_filename(filename)
+        if not safe_name or safe_name != filename:
+            return jsonify({"error": "Invalid filename"}), 400
+
+        try:
+            decoded = verify_firebase_token()
+            user = resolve_user(decoded)
+        except Exception:
+            return jsonify({"error": "Authentication required"}), 401
+        if not user or not user.is_active:
+            return jsonify({"error": "Authentication required"}), 401
+
+        candidates = (
+            f"/api/files/payment-proof/{folder}/{safe_name}",
+            f"/uploads/{folder}/{safe_name}",
+        )
+
+        authorized = False
+        storage_ref = None
+
+        # Check individual event registration
+        reg = EventRegistration.query.filter(
+            EventRegistration.payment_screenshot_url.in_(candidates)
+        ).first()
+        if reg and reg.event:
+            storage_ref = reg.payment_screenshot_url
+            if (
+                user.role == 'PLATFORM_ADMIN'
+                or reg.student_id == user.id
+                or (user.role == 'COLLEGE_ADMIN' and reg.event.college_id == user.college_id)
+                or (user.role == 'CLUB_COORDINATOR' and reg.event.club_id == user.club_id)
+            ):
+                authorized = True
+
+        # Check team leader screenshot
+        if not storage_ref:
+            team = TeamRegistration.query.filter(
+                db.or_(
+                    TeamRegistration.leader_payment_screenshot.in_(candidates),
+                    TeamRegistration.payment_screenshot.in_(candidates),
+                )
+            ).first()
+            if team and team.event:
+                storage_ref = team.leader_payment_screenshot or team.payment_screenshot
+                is_team_member = any(m.user_id == user.id for m in team.members)
+                if (
+                    user.role == 'PLATFORM_ADMIN'
+                    or team.leader_id == user.id
+                    or is_team_member
+                    or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+                    or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+                ):
+                    authorized = True
+
+        # Check team member screenshot
+        if not storage_ref:
+            member = TeamMember.query.filter(
+                TeamMember.payment_screenshot.in_(candidates)
+            ).first()
+            if member and member.team and member.team.event:
+                team = member.team
+                storage_ref = member.payment_screenshot
+                if (
+                    user.role == 'PLATFORM_ADMIN'
+                    or member.user_id == user.id
+                    or team.leader_id == user.id
+                    or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+                    or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+                ):
+                    authorized = True
+
+        if not authorized:
+            return jsonify({"error": "Forbidden"}), 403
+
+        if storage_ref and storage_ref.startswith('private:'):
+            from utils.cloudinary_upload import get_signed_private_url
+            signed = get_signed_private_url(storage_ref, expires_seconds=300)
+            if not signed:
+                return jsonify({"error": "Could not sign file URL"}), 502
+            resp = redirect(signed, code=302)
+            resp.headers['Cache-Control'] = 'private, no-store'
+            return resp
+
+        upload_root = os.path.abspath(os.path.join(app.root_path, app.config['UPLOAD_FOLDER'], folder))
+        abs_target = os.path.abspath(os.path.join(upload_root, safe_name))
+        if not abs_target.startswith(upload_root + os.sep) or not os.path.isfile(abs_target):
+            return jsonify({"error": "File not found"}), 404
+        resp = send_from_directory(upload_root, safe_name)
+        resp.headers['Cache-Control'] = 'private, no-store'
+        return resp
+
+    def _serve_payment_ref(storage_ref):
+        """Serve either a private Cloudinary ref (signed redirect) or local private file."""
+        from flask import redirect
+        if not storage_ref:
+            return jsonify({"error": "No payment proof attached"}), 404
+        if storage_ref.startswith('private:'):
+            from utils.cloudinary_upload import get_signed_private_url
+            signed = get_signed_private_url(storage_ref, expires_seconds=300)
+            if not signed:
+                return jsonify({"error": "Could not sign file URL"}), 502
+            resp = redirect(signed, code=302)
+            resp.headers['Cache-Control'] = 'private, no-store'
+            return resp
+        if storage_ref.startswith('/api/files/payment-proof/'):
+            parts = storage_ref.removeprefix('/api/files/payment-proof/').split('/', 1)
+        elif storage_ref.startswith('/uploads/'):
+            parts = storage_ref.removeprefix('/uploads/').split('/', 1)
+        else:
+            return jsonify({"error": "Invalid storage reference"}), 400
+        if len(parts) != 2 or parts[0] not in ('payment_screenshots', 'payments'):
+            return jsonify({"error": "Invalid storage path"}), 400
+        folder, fname = parts
+        upload_root = os.path.abspath(os.path.join(app.root_path, app.config['UPLOAD_FOLDER'], folder))
+        abs_target = os.path.abspath(os.path.join(upload_root, fname))
+        if not abs_target.startswith(upload_root + os.sep) or not os.path.isfile(abs_target):
+            return jsonify({"error": "File not found"}), 404
+        resp = send_from_directory(upload_root, fname)
+        resp.headers['Cache-Control'] = 'private, no-store'
+        return resp
+
+    @app.route('/api/files/payment-proof/registration/<int:reg_id>', methods=['GET'])
+    @role_required('STUDENT', 'CLUB_COORDINATOR', 'COLLEGE_ADMIN', 'PLATFORM_ADMIN')
+    def get_registration_payment_proof(reg_id):
+        from models import EventRegistration
+        user = request.user
+        reg = EventRegistration.query.get_or_404(reg_id)
+        if not reg.event:
+            return jsonify({"error": "Not found"}), 404
+        allowed = (
+            user.role == 'PLATFORM_ADMIN'
+            or reg.student_id == user.id
+            or (user.role == 'COLLEGE_ADMIN' and reg.event.college_id == user.college_id)
+            or (user.role == 'CLUB_COORDINATOR' and reg.event.club_id == user.club_id)
+        )
+        if not allowed:
+            return jsonify({"error": "Forbidden"}), 403
+        return _serve_payment_ref(reg.payment_screenshot_url)
+
+    @app.route('/api/files/payment-proof/team-leader/<int:team_id>', methods=['GET'])
+    @role_required('STUDENT', 'CLUB_COORDINATOR', 'COLLEGE_ADMIN', 'PLATFORM_ADMIN')
+    def get_team_leader_payment_proof(team_id):
+        from models import TeamRegistration
+        user = request.user
+        team = TeamRegistration.query.get_or_404(team_id)
+        if not team.event:
+            return jsonify({"error": "Not found"}), 404
+        is_member = any(m.user_id == user.id for m in team.members)
+        allowed = (
+            user.role == 'PLATFORM_ADMIN'
+            or team.leader_id == user.id
+            or is_member
+            or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+            or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+        )
+        if not allowed:
+            return jsonify({"error": "Forbidden"}), 403
+        return _serve_payment_ref(team.leader_payment_screenshot or team.payment_screenshot)
+
+    @app.route('/api/files/payment-proof/team-member/<int:member_id>', methods=['GET'])
+    @role_required('STUDENT', 'CLUB_COORDINATOR', 'COLLEGE_ADMIN', 'PLATFORM_ADMIN')
+    def get_team_member_payment_proof(member_id):
+        from models import TeamMember
+        user = request.user
+        member = TeamMember.query.get_or_404(member_id)
+        team = member.team
+        if not team or not team.event:
+            return jsonify({"error": "Not found"}), 404
+        allowed = (
+            user.role == 'PLATFORM_ADMIN'
+            or member.user_id == user.id
+            or team.leader_id == user.id
+            or (user.role == 'COLLEGE_ADMIN' and team.event.college_id == user.college_id)
+            or (user.role == 'CLUB_COORDINATOR' and team.event.club_id == user.club_id)
+        )
+        if not allowed:
+            return jsonify({"error": "Forbidden"}), 403
+        return _serve_payment_ref(member.payment_screenshot)
 
     # Manual trigger (PLATFORM_ADMIN only)
     @app.route("/api/admin/sync-event-statuses", methods=["POST"])

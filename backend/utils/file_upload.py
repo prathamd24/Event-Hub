@@ -99,3 +99,14 @@ def save_file(file, folder: str) -> str | None:
 
     return f"/uploads/{folder}/{unique_filename}"
 
+
+def save_upload(file, folder: str, is_private: bool = False) -> str | None:
+    """
+    Unified upload entrypoint for all routes.
+    Uses Cloudinary (persistent storage) when configured, falling back to local
+    disk only when Cloudinary env vars are absent. Private payment screenshots
+    always return a private reference instead of a public /uploads/ URL.
+    """
+    from utils.cloudinary_upload import smart_upload
+    return smart_upload(file, folder, is_private=is_private)
+

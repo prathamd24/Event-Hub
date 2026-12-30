@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import api from '../../services/api';
 import { toast } from '../../components/Toast';
 import { exportToExcel } from '../../utils/exportToExcel';
-import { BACKEND_URL } from '../../config';
+import { fetchPrivatePaymentProof } from '../../utils/media';
 
 export default function ClubRegistrations() {
     const { clubId } = useParams();
@@ -15,6 +15,22 @@ export default function ClubRegistrations() {
     const [statusFilter, setStatusFilter] = useState('ALL');
     const [selectedScreenshot, setSelectedScreenshot] = useState(null);
     const [expandedTeamId, setExpandedTeamId] = useState(null);
+
+    const openProof = async (endpointPath) => {
+        try {
+            const url = await fetchPrivatePaymentProof(endpointPath);
+            setSelectedScreenshot(url);
+        } catch {
+            toast('Could not load payment proof', 'error');
+        }
+    };
+
+    const closeProof = () => {
+        if (selectedScreenshot && selectedScreenshot.startsWith('blob:')) {
+            URL.revokeObjectURL(selectedScreenshot);
+        }
+        setSelectedScreenshot(null);
+    };
 
     const fetchData = useCallback(async () => {
         setLoading(true);
@@ -303,7 +319,7 @@ export default function ClubRegistrations() {
                                 <div className="flex flex-col items-start gap-1">
                                     {statusBadge(r.status || r.paymentStatus)}
                                     {r.paymentScreenshotUrl && (
-                                        <button onClick={() => setSelectedScreenshot(`${BACKEND_URL}${r.paymentScreenshotUrl}`)}
+                                        <button onClick={() => openProof(`/api/files/payment-proof/registration/${r.id}`)}
                                             className="text-indigo-400 text-[10px] underline hover:text-indigo-300">View Proof</button>
                                     )}
                                 </div>
@@ -363,7 +379,7 @@ export default function ClubRegistrations() {
                                             status: t.leaderPaymentStatus,
                                             paymentRef: t.leaderPaymentRef,
                                             paymentShot: t.leaderPaymentScreenshot,
-                                            onViewShot: (s) => setSelectedScreenshot(`${BACKEND_URL}${s}`),
+                                            onViewShot: () => openProof(`/api/files/payment-proof/team-leader/${t.id}`),
                                             onVerify: handleVerifyTeamLeader,
                                             onReject: handleRejectTeamLeader
                                         })}
@@ -375,7 +391,7 @@ export default function ClubRegistrations() {
                                             status: m.paymentStatus,
                                             paymentRef: m.paymentRef,
                                             paymentShot: m.paymentScreenshot,
-                                            onViewShot: (s) => setSelectedScreenshot(`${BACKEND_URL}${s}`),
+                                            onViewShot: () => openProof(`/api/files/payment-proof/team-member/${m.id}`),
                                             onVerify: handleVerifyTeamMember,
                                             onReject: handleRejectTeamMember
                                         }))}
@@ -389,7 +405,7 @@ export default function ClubRegistrations() {
 
             {/* Proof Modal */}
             {selectedScreenshot && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-8 bg-black/90 backdrop-blur-sm" onClick={() => setSelectedScreenshot(null)}>
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-8 bg-black/90 backdrop-blur-sm" onClick={closeProof}>
                     <img src={selectedScreenshot} className="max-w-full max-h-full object-contain rounded-2xl" alt="Proof" />
                 </div>
             )}

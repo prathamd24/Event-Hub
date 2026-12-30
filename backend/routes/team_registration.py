@@ -7,7 +7,7 @@ from models import (
     db, TeamRegistration, TeamMember,
     Event, User, Notification, EventRegistration
 )
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 from utils.event_utils import is_registration_open
 
 team_bp = Blueprint('team_registration', __name__)
@@ -496,7 +496,7 @@ def confirm_team_payment(team_id):
             return jsonify({"message": "Transaction Reference Number is required"}), 400
         
         file = request.files['screenshot']
-        payment_url = save_file(file, 'payments')
+        payment_url = save_file(file, 'payments', is_private=True)
         
         if not payment_url:
             return jsonify({"message": "Invalid file type. Please upload an image."}), 400

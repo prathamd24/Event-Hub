@@ -301,7 +301,7 @@ def get_profile():
 
 
 import os
-from utils.file_upload import save_file
+from utils.file_upload import save_upload as save_file
 
 @student_bp.route('/profile', methods=['PUT'])
 @role_required('STUDENT')
