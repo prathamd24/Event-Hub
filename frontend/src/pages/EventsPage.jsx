@@ -20,18 +20,41 @@ export default function EventsPage() {
     const [myRegistrations, setMyRegistrations] = useState([]);
     const [selectedEvent, setSelectedEvent] = useState(null);
     const [showTeamModal, setShowTeamModal] = useState(false);
+    const [page, setPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
+    const [totalPublicCount, setTotalPublicCount] = useState(0);
+    const [loadingMore, setLoadingMore] = useState(false);
     const { user, loading: authLoading } = useAuth();
+
+    const loadPublicPage = async (nextPage = 1, append = false) => {
+        const params = new URLSearchParams({ page: String(nextPage), per_page: '20' });
+        if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+        if (category) params.set('category', category);
+        const res = await api.get(`/api/public/events?${params.toString()}`);
+        const pageItems = Array.isArray(res.data) ? res.data : (res.data.events || []);
+        setPage(Number(res.headers['x-page'] || nextPage));
+        setTotalPages(Number(res.headers['x-total-pages'] || 1));
+        setTotalPublicCount(Number(res.headers['x-total-count'] ?? pageItems.length));
+        return pageItems;
+    };
+
+    const handleLoadMore = async () => {
+        setLoadingMore(true);
+        try {
+            const more = await loadPublicPage(page + 1, true);
+            setEvents(prev => [...prev, ...more.filter(e => !prev.some(p => p.id === e.id))]);
+        } catch (e) {
+            console.error('Load more events failed:', e);
+        } finally {
+            setLoadingMore(false);
+        }
+    };
 
     useEffect(() => {
         const fetchEvents = async () => {
             setLoading(true);
             try {
-                // Always start with public events
-                const { data } = await api.get("/api/public/events");
-                console.log("Events page raw response:", data);
-                const allEvents = Array.isArray(data)
-                    ? data
-                    : (data.events || []);
+                const allEvents = await loadPublicPage(1, false);
 
                 // If logged in as student, also get their college intra events
                 // Get student's registrations if logged in
@@ -118,7 +141,7 @@ export default function EventsPage() {
             const interval = setInterval(fetchEvents, 5 * 60 * 1000);
             return () => clearInterval(interval);
         }
-    }, [user, authLoading]);
+    }, [user, authLoading, debouncedSearch, category]);
 
     const filtered = events.filter(e => {
         const q = debouncedSearch.toLowerCase();
@@ -165,6 +188,18 @@ export default function EventsPage() {
                             />
                         </div>
                     </div>
+                    {page < totalPages && (
+                        <div className="mt-10 text-center">
+                            <button
+                                type="button"
+                                disabled={loadingMore}
+                                onClick={handleLoadMore}
+                                className="min-h-[44px] px-8 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold transition-colors"
+                            >
+                                {loadingMore ? 'Loading...' : `Load More Events (${filtered.length} of ${totalPublicCount})`}
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 {/* Scope / Category Chips under the search bar */}
@@ -217,6 +252,18 @@ export default function EventsPage() {
                             );
                         })}
                     </div>
+                    {page < totalPages && (
+                        <div className="mt-10 text-center">
+                            <button
+                                type="button"
+                                disabled={loadingMore}
+                                onClick={handleLoadMore}
+                                className="min-h-[44px] px-8 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold transition-colors"
+                            >
+                                {loadingMore ? 'Loading...' : `Load More Events (${filtered.length} of ${totalPublicCount})`}
+                            </button>
+                        </div>
+                    )}
                 </div>
             ) : (
                 <EmptyState

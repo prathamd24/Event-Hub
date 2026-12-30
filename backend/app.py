@@ -522,7 +522,8 @@ def create_app():
         app,
         resources={r"/*": {"origins": allowed_origins}},
         supports_credentials=True,
-        allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+        allow_headers=["Content-Type", "Authorization", "X-Requested-With", "X-Request-ID"],
+        expose_headers=["X-Total-Count", "X-Page", "X-Per-Page", "X-Total-Pages", "Retry-After", "X-Request-ID"],
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         max_age=600,
     )

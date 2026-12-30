@@ -10,16 +10,24 @@ export default function NotificationsPage() {
     const { user } = useAuth();
     const [notifications, setNotifications] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [page, setPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
     const [filter, setFilter] = useState('ALL'); // ALL, UNREAD, READ
 
-    const fetchNotifications = async () => {
+    const fetchNotifications = async (nextPage = 1, append = false) => {
+        if (append) setLoadingMore(true);
         try {
-            const res = await api.get('/api/notifications?limit=50');
-            setNotifications(res.data.notifications || []);
+            const res = await api.get(`/api/notifications?page=${nextPage}&per_page=50`);
+            const items = res.data.notifications || [];
+            setNotifications(prev => (append ? [...prev, ...items] : items));
+            setPage(Number(res.headers['x-page'] || nextPage));
+            setTotalPages(Number(res.headers['x-total-pages'] || 1));
         } catch (err) {
             console.error('Error fetching notifications:', err);
         } finally {
             setLoading(false);
+            setLoadingMore(false);
         }
     };
 
@@ -173,6 +181,18 @@ export default function NotificationsPage() {
                                 </div>
                             </Link>
                         ))}
+                    </div>
+                )}
+                {page < totalPages && (
+                    <div className="p-6 text-center border-t border-white/5">
+                        <button
+                            type="button"
+                            disabled={loadingMore}
+                            onClick={() => fetchNotifications(page + 1, true)}
+                            className="min-h-[44px] px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-bold transition-colors"
+                        >
+                            {loadingMore ? 'Loading...' : 'Load Older Notifications'}
+                        </button>
                     </div>
                 )}
             </div>

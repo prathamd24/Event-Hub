@@ -109,19 +109,25 @@ def get_viewer_college_id():
 def get_colleges():
     try:
         page, per_page = parse_pagination(default_per_page=20, max_per_page=100)
-        cache_key = f"public_colleges_p{page}_l{per_page}"
+        q = (request.args.get('q') or '').strip()
+        cache_key = None if q else f"public_colleges_p{page}_l{per_page}"
 
-        cached = response_cache.get(cache_key)
-        if cached is not None:
-            resp = make_response(jsonify(cached["data"]), 200)
-            return apply_pagination_headers(resp, cached["total"], page, per_page)
+        if cache_key:
+            cached = response_cache.get(cache_key)
+            if cached is not None:
+                resp = make_response(jsonify(cached["data"]), 200)
+                return apply_pagination_headers(resp, cached["total"], page, per_page)
 
         base_query = College.query.filter(College.status.ilike('APPROVED'))
+        if q:
+            pattern = f"%{q}%"
+            base_query = base_query.filter(or_(College.name.ilike(pattern), College.location.ilike(pattern)))
         total = base_query.count()
         colleges = base_query.order_by(College.id.asc()).offset((page - 1) * per_page).limit(per_page).all()
         data = _serialize_colleges(colleges)
 
-        response_cache.set(cache_key, {"data": data, "total": total}, ttl_seconds=120)
+        if cache_key:
+            response_cache.set(cache_key, {"data": data, "total": total}, ttl_seconds=120)
         resp = make_response(jsonify(data), 200)
         return apply_pagination_headers(resp, total, page, per_page)
     except Exception as e:
@@ -222,11 +228,14 @@ def get_club(club_id):
 def get_public_events():
     try:
         page, per_page = parse_pagination(default_per_page=20, max_per_page=100)
-        cache_key = f"public_events_p{page}_l{per_page}"
-        cached = response_cache.get(cache_key)
-        if cached is not None:
-            resp = make_response(jsonify(cached["data"]), 200)
-            return apply_pagination_headers(resp, cached["total"], page, per_page)
+        q = (request.args.get('q') or '').strip()
+        category = (request.args.get('category') or '').strip()
+        cache_key = None if (q or category) else f"public_events_p{page}_l{per_page}"
+        if cache_key:
+            cached = response_cache.get(cache_key)
+            if cached is not None:
+                resp = make_response(jsonify(cached["data"]), 200)
+                return apply_pagination_headers(resp, cached["total"], page, per_page)
 
         base_query = Event.query.filter(
             Event.status.in_(["UPCOMING", "ONGOING"]),
@@ -235,11 +244,19 @@ def get_public_events():
                 Event.event_scope == None
             )
         )
+        if category:
+            base_query = base_query.filter(Event.category == category)
+        if q:
+            pattern = f"%{q}%"
+            base_query = base_query.filter(
+                or_(Event.title.ilike(pattern), Event.venue.ilike(pattern), Event.description.ilike(pattern))
+            )
         total = base_query.count()
         events = base_query.order_by(Event.event_date.asc()).offset((page - 1) * per_page).limit(per_page).all()
 
         data = {"events": _serialize_events(events)}
-        response_cache.set(cache_key, {"data": data, "total": total}, ttl_seconds=60)
+        if cache_key:
+            response_cache.set(cache_key, {"data": data, "total": total}, ttl_seconds=60)
         resp = make_response(jsonify(data), 200)
         return apply_pagination_headers(resp, total, page, per_page)
 
